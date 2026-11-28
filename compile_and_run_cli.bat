@@ -43,7 +43,7 @@ if defined JAVA_HOME (
 )
 
 for /f "tokens=*" %%i in ('where javac 2^>nul') do (
-    for %%f in ("%%i") do set JAVAC_CMD="%%f"
+    for %%f in ("%%i") do set JAVAC_CMD="%%~f"
     for %%f in ("%%i") do set JAVA_CMD="%%~dpfjava.exe"
     goto :jdk_found
 )
@@ -86,7 +86,7 @@ if not exist "%OUT_DIR%\" mkdir "%OUT_DIR%"
 set "SOURCE_FILES="
 for /r "%SRC_DIR%" %%f in (*.java) do (
     set "FP=%%f"
-    if "!FP!"=="!FP:\ui\=!" set "SOURCE_FILES=!SOURCE_FILES! ""%%f"""
+    if "!FP!"=="!FP:\ui\=!" set "SOURCE_FILES=!SOURCE_FILES! "%%f""
 )
 
 if not defined SOURCE_FILES (
@@ -113,7 +113,7 @@ echo [3/3] Analizando...
 
 set "ARGS="
 if "%~1"=="" (
-    for %%f in ("%~dp0tests\*.txt") do set "ARGS=!ARGS! ""%%f"""
+    for %%f in ("%~dp0tests\*.txt") do set "ARGS=!ARGS! "%%f""
 ) else (
     set "ARGS=%*"
 )

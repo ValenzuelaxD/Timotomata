@@ -156,23 +156,20 @@ public final class GeneradorCuadruplos {
      * </ul>
      */
     private String generarOperacion(Calculo calculo) {
-        String temporal = tabla.nuevoTemporal();
         String op = calculo.operacion == null
             ? "?" : calculo.operacion.toUpperCase(Locale.ROOT);
 
         switch (calculo.operacion == null ? "" : calculo.operacion.toLowerCase(Locale.ROOT)) {
             case "promedio":
             case "maximo":
-                tabla.emitir(op, calculo.canal(), parametro(calculo, "ventana"),
-                    temporal, calculo.linea);
-                break;
+                return emitirTemporal(op, calculo.canal(),
+                    parametro(calculo, "ventana"), calculo.linea);
 
             case "seno":
             case "coseno":
             case "cuadrada":
-                tabla.emitir(op, parametro(calculo, "amplitud"),
-                    parametro(calculo, "frecuencia"), temporal, calculo.linea);
-                break;
+                return emitirTemporal(op, parametro(calculo, "amplitud"),
+                    parametro(calculo, "frecuencia"), calculo.linea);
 
             case "suma": {
                 List<String> canales = calculo.canales();
@@ -180,25 +177,25 @@ public final class GeneradorCuadruplos {
                     // La fase semantica ya rechaza SUMA con menos de dos CON.
                     // Se emite igual para no romper la tabla de un programa
                     // que solo tiene errores semanticos.
-                    tabla.emitir(op, canales.isEmpty() ? null : canales.get(0),
-                        null, temporal, calculo.linea);
-                    break;
+                    return emitirTemporal(op, canales.isEmpty() ? null : canales.get(0),
+                        null, calculo.linea);
                 }
                 String acumulado = canales.get(0);
                 for (int i = 1; i < canales.size(); i++) {
-                    boolean ultimo = i == canales.size() - 1;
-                    String destino = ultimo ? temporal : tabla.nuevoTemporal();
-                    tabla.emitir(op, acumulado, canales.get(i), destino, calculo.linea);
-                    acumulado = destino;
+                    acumulado = emitirTemporal(op, acumulado, canales.get(i), calculo.linea);
                 }
-                break;
+                return acumulado;
             }
 
             default:
-                tabla.emitir(op, null, null, temporal, calculo.linea);
-                break;
+                return emitirTemporal(op, null, null, calculo.linea);
         }
+    }
 
+    /** Reserva un temporal nuevo en el instante de emision y devuelve su nombre. */
+    private String emitirTemporal(String op, String arg1, String arg2, int linea) {
+        String temporal = tabla.nuevoTemporal();
+        tabla.emitir(op, arg1, arg2, temporal, linea);
         return temporal;
     }
 
