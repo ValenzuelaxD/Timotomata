@@ -560,7 +560,7 @@ compile_and_run_cli.bat -v tests\test_tipos.txt  -> ademas tabla, flujo y memori
 === test_tipos.txt ===
   264 tokens - lexico 0 - sintactico 0 - semantico 0
   -- gramatica --
-     LL(1) sin conflictos: 21 no terminales, 64 producciones, 48 tokens
+     LL(1) sin conflictos: 27 no terminales, 79 producciones, 52 tokens
   -- tabla de simbolos --
      voltaje                SENSOR  ELECTRICO   V    linea 7
      ...
@@ -581,11 +581,15 @@ automatizable: `compile_and_run_cli.bat || echo FALLO`.
 
 | Archivo | Errores | Qué ejercita |
 |:--------|--------:|:-------------|
-| `test_tipos.txt` | 0 | Showcase de los 6 tipos, muestreo, `sino` |
+| `test_tipos.txt` | 0 | Showcase de los 6 tipos, muestreo, `defecto` |
 | `test_calcular.txt` | 0 | Las dos formas de `calcular`, paréntesis, encadenamiento |
 | `test_semantico_ok.txt` | 0 | Programa válido completo |
+| `test_bloques_actuadores.txt` | 0 | Bloques `{ ... }`, `si / sino si / sino` anidados y `actuador` |
+| `test_gramatica_compleja.txt` | 0 | Cobertura exhaustiva de las 6 magnitudes, `SUMA` de 4 canales y expresiones |
+| `test_optimizacion_extrema.txt` | 0 | Casos límite de plegado, triple `no` y `SUMA` de 5 canales |
 | `test_basico.txt`, `test_comentarios.txt`, `test_simulacion.txt` | 0 | Léxico y gramática |
 | `test_condiciones.txt` | 0 | Conectores, negación, lectura de estado, rama `sino` |
+| `test_bloques_errores.txt` | 4 | Regla 24: actuadores no declarados, asignación ilegal, div/0 y tipos en bloques |
 | `test_alcanzable.txt` | 6 | Regla 8: reglas que se contradicen entre sí |
 | `test_flujo.txt` | 4 | Reglas 21, 22 y 23 |
 | `test_reglas_tipo.txt` | 10 | Reglas 9, 17 a 20, una por tipo |

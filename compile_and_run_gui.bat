@@ -1,7 +1,7 @@
 @echo off
 setlocal enabledelayedexpansion
 
-set PROYECTO=Compilador Timotomata — GUI
+set PROYECTO=Compilador Timotomata - GUI
 set JAVAFX_VER=23.0.2
 if not defined LOCALAPPDATA set "LOCALAPPDATA=%TEMP%"
 set "CACHE_DIR=%LOCALAPPDATA%\Timotomata"
@@ -9,18 +9,17 @@ set "JAVAFX_ZIP=%CACHE_DIR%\javafx-sdk-%JAVAFX_VER%.zip"
 set "JAVAFX_DIR=%CACHE_DIR%\javafx-sdk-%JAVAFX_VER%"
 set "RICH_DIR=%CACHE_DIR%\richtextfx"
 set "RICH_CP=%RICH_DIR%\*"
-set SRC_DIR=%~dp0src
+set "SRC_DIR=%~dp0src"
 set "OUT_DIR=%CACHE_DIR%\out"
-set "DIST_DIR=%~dp0dist"
 
 if not exist "%CACHE_DIR%\" mkdir "%CACHE_DIR%"
 
 echo ===== %PROYECTO% =====
 echo.
 
-REM ═══════════════════════════════════════════════════════════════
+REM ===============================================================
 REM  1. DETECTAR JDK
-REM ═══════════════════════════════════════════════════════════════
+REM ===============================================================
 
 set JAVAC_CMD=
 set JAVA_CMD=
@@ -60,7 +59,7 @@ for /f "tokens=*" %%i in ('dir /b /ad "C:\Program Files\Eclipse Adoptium\jdk*" 2
     )
 )
 
-echo [ERROR] No se encontró JDK 17+ instalado.
+echo [ERROR] No se encontro JDK 17+ instalado.
 echo.
 echo Para instalar JDK:
 echo   1. Ve a https://adoptium.net/
@@ -74,14 +73,13 @@ pause
 exit /b 1
 
 :jdk_found
-for %%f in (%JAVA_CMD%) do set "JAVA_BIN=%%~dpf"
 echo [1/4] JDK detectado: %JAVAC_CMD%
 echo       Java y javac disponibles.
 echo.
 
-REM ═══════════════════════════════════════════════════════════════
+REM ===============================================================
 REM  2. VERIFICAR / DESCARGAR JAVAFX
-REM ═══════════════════════════════════════════════════════════════
+REM ===============================================================
 
 if exist "%JAVAFX_DIR%\lib\javafx.controls.jar" goto javafx_ready
 
@@ -91,7 +89,6 @@ echo.
 
 set DOWNLOAD_URL=https://download2.gluonhq.com/openjfx/%JAVAFX_VER%/openjfx-%JAVAFX_VER%_windows-x64_bin-sdk.zip
 
-REM Descargar usando variables de entorno para soportar rutas con espacios
 set "TIMOTOMATA_FX_URL=!DOWNLOAD_URL!"
 set "TIMOTOMATA_FX_ZIP=!JAVAFX_ZIP!"
 set "TIMOTOMATA_CACHE=!CACHE_DIR!"
@@ -129,9 +126,9 @@ exit /b 1
 
 :compile
 
-REM ═══════════════════════════════════════════════════════════════
+REM ===============================================================
 REM  2B. VERIFICAR / DESCARGAR RICHTEXTFX
-REM ═══════════════════════════════════════════════════════════════
+REM ===============================================================
 
 if exist "%RICH_DIR%\richtextfx.jar" if exist "%RICH_DIR%\reactfx.jar" if exist "%RICH_DIR%\undofx.jar" if exist "%RICH_DIR%\flowless.jar" if exist "%RICH_DIR%\wellbehavedfx.jar" goto richtext_ready
 
@@ -146,20 +143,18 @@ if errorlevel 1 goto richtext_error
 echo [2B/4] RichTextFX disponible.
 echo.
 
-REM ═══════════════════════════════════════════════════════════════
+REM ===============================================================
 REM  3. COMPILAR
-REM ═══════════════════════════════════════════════════════════════
+REM ===============================================================
 
 echo [3/4] Compilando...
 
-REM Copiar CSS e iconos al directorio de salida
 if not exist "%OUT_DIR%\timotomata\ui\" mkdir "%OUT_DIR%\timotomata\ui"
 copy /Y "%SRC_DIR%\timotomata\ui\estilos.css" "%OUT_DIR%\timotomata\ui\estilos.css" >nul 2>&1
 copy /Y "%SRC_DIR%\timotomata\ui\*.png" "%OUT_DIR%\timotomata\ui\" >nul 2>&1
 
 set MODULES=--module-path "%JAVAFX_DIR%/lib" --add-modules javafx.controls,javafx.graphics
 
-REM Construir la lista real de fuentes; javac no expande comodines entre comillas
 set "SOURCE_FILES="
 for /r "%SRC_DIR%" %%f in (*.java) do set "SOURCE_FILES=!SOURCE_FILES! "%%f""
 
@@ -169,7 +164,7 @@ if not defined SOURCE_FILES (
     exit /b 1
 )
 
-%JAVAC_CMD% %MODULES% -cp "%RICH_CP%" -d "%OUT_DIR%" !SOURCE_FILES! 2>&1
+%JAVAC_CMD% -encoding UTF-8 %MODULES% -cp "%RICH_CP%" -d "%OUT_DIR%" !SOURCE_FILES! 2>&1
 
 if errorlevel 1 (
     echo.
@@ -181,69 +176,14 @@ if errorlevel 1 (
 echo [OK] Compilacion exitosa.
 echo.
 
-REM ═══════════════════════════════════════════════════════════════
-REM  3B. CREAR / ACTUALIZAR Timotomata.exe
-REM ═══════════════════════════════════════════════════════════════
-
-echo [3B/4] Generando Timotomata.exe...
-
-set "PKG_DIR=%CACHE_DIR%\package"
-set "PKG_INPUT=%PKG_DIR%\input"
-set "APP_IMAGE=%DIST_DIR%\Timotomata"
-
-if exist "%PKG_DIR%" rmdir /S /Q "%PKG_DIR%"
-mkdir "%PKG_INPUT%"
-
-REM RichTextFX viaja junto al jar principal; el manifiesto lo resuelve
-REM con un Class-Path relativo dentro de la carpeta app del ejecutable.
-copy /Y "%RICH_DIR%\*.jar" "%PKG_INPUT%\" >nul 2>&1
-
-> "%PKG_DIR%\MANIFEST.MF" echo Main-Class: timotomata.ui.MainApp
->> "%PKG_DIR%\MANIFEST.MF" echo Class-Path: richtextfx.jar reactfx.jar undofx.jar flowless.jar wellbehavedfx.jar
-
-"%JAVA_BIN%jar.exe" --create --file "%PKG_INPUT%\Timotomata.jar" --manifest "%PKG_DIR%\MANIFEST.MF" -C "%OUT_DIR%" . >nul 2>&1
-if errorlevel 1 goto package_error
-
-if exist "%APP_IMAGE%" rmdir /S /Q "%APP_IMAGE%"
-if exist "%APP_IMAGE%" goto package_locked
-
-"%JAVA_BIN%jpackage.exe" --type app-image --name Timotomata --dest "%DIST_DIR%" --input "%PKG_INPUT%" --main-jar Timotomata.jar --main-class timotomata.ui.MainApp --module-path "%JAVA_BIN%..\jmods;%JAVAFX_DIR%\lib" --add-modules java.base,java.desktop,javafx.controls,javafx.graphics --java-options "--add-modules=javafx.controls,javafx.graphics" --app-version 1.0
-if errorlevel 1 goto package_error
-
-REM jpackage enlaza los módulos de JavaFX, pero las DLL nativas viven en
-REM el SDK; se copian al runtime empaquetado para que el .exe sea autónomo.
-copy /Y "%JAVAFX_DIR%\bin\*.dll" "%APP_IMAGE%\runtime\bin\" >nul 2>&1
-
-echo [OK] Timotomata.exe actualizado: "%APP_IMAGE%\Timotomata.exe"
-echo.
-goto run_app
-
-:package_locked
-echo.
-echo [AVISO] No se pudo actualizar Timotomata.exe porque esta en uso.
-echo         Cierra Timotomata.exe y vuelve a ejecutar este script.
-echo.
-goto run_app
-
-:package_error
-echo.
-echo [AVISO] No se pudo generar Timotomata.exe. Se abrira la GUI con Java.
-echo.
-goto run_app
-
-:run_app
-REM ═══════════════════════════════════════════════════════════════
+REM ===============================================================
 REM  4. EJECUTAR
-REM ═══════════════════════════════════════════════════════════════
+REM ===============================================================
 
 echo [4/4] Iniciando interfaz grafica...
 echo.
 
-if exist "%APP_IMAGE%\Timotomata.exe" (
-    "%APP_IMAGE%\Timotomata.exe"
-) else (
-    %JAVA_CMD% %MODULES% -cp "%OUT_DIR%;%RICH_CP%" timotomata.ui.MainApp
-)
+%JAVA_CMD% -Dfile.encoding=UTF-8 %MODULES% -cp "%OUT_DIR%;%RICH_CP%" timotomata.ui.MainApp
 
 if errorlevel 1 (
     echo.
@@ -255,6 +195,6 @@ exit /b 0
 
 :richtext_error
 echo [ERROR] No se pudo descargar RichTextFX.
-echo Revisa la conexión a internet y vuelve a ejecutar este script.
+echo Revisa la conexion a internet y vuelve a ejecutar este script.
 pause
 exit /b 1

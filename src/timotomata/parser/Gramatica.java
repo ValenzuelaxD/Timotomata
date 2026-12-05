@@ -114,9 +114,15 @@ public class Gramatica {
         COMPARACION   = 17,
         CONDICION_SIG = 18,
         CONECTOR      = 19,
-        RAMA_SI_SINO  = 20;
+        RAMA_SI_SINO  = 20,
+        BLOQUE        = 21,
+        LISTA_BLOQUE  = 22,
+        SENT_BLOQUE   = 23,
+        CUERPO_SI     = 24,
+        RAMA_SINO_BLOQUE = 25,
+        CONTINUA_SINO = 26;
 
-    public static final int NUM_NT = 21;
+    public static final int NUM_NT = 27;
 
     public static final String[] NOMBRES_NT = {
         "PROGRAMA", "SENTENCIA", "VALOR_UMBRAL",
@@ -124,7 +130,9 @@ public class Gramatica {
         "TERMINO", "TERMINO_SIG", "FACTOR", "OP_REL",
         "TIPO_OP", "LISTA_PARAMS", "PARAM", "LISTA_PARAMS_SIG",
         "TIPO_MAGNITUD", "CALCULAR_CUERPO",
-        "NEGACION", "COMPARACION", "CONDICION_SIG", "CONECTOR", "RAMA_SI_SINO"
+        "NEGACION", "COMPARACION", "CONDICION_SIG", "CONECTOR", "RAMA_SI_SINO",
+        "BLOQUE", "LISTA_BLOQUE", "SENT_BLOQUE", "CUERPO_SI",
+        "RAMA_SINO_BLOQUE", "CONTINUA_SINO"
     };
 
     
@@ -180,7 +188,7 @@ public class Gramatica {
         P_TIPO_HIDRAULICO = 46,
         P_SENT_ESTADO     = 47,
         P_SENT_MUESTREO   = 48,
-        P_SENT_SINO       = 49,
+        P_SENT_DEFECTO    = 49,
         P_FACT_PAREN      = 50,
         P_NEG_NO          = 51,
         P_NEG_EPS         = 52,
@@ -194,9 +202,24 @@ public class Gramatica {
         P_FACT_LITERAL    = 60,
         P_COND            = 61,
         P_CALC_OP_EXPR    = 62,
-        P_CALC_EXPR_EXPR  = 63;
+        P_CALC_EXPR_EXPR  = 63,
+        P_SENT_ACTUADOR   = 64,
+        P_SENT_ASIG_ACT   = 65,
+        P_BLOQUE          = 66,
+        P_LISTA_BLQ_REC   = 67,
+        P_LISTA_BLQ_EPS   = 68,
+        P_SB_CALCULAR     = 69,
+        P_SB_ESTADO       = 70,
+        P_SB_ASIG_ACT     = 71,
+        P_SB_SI           = 72,
+        P_CUERPO_SI_BLQ   = 73,
+        P_CUERPO_SI_CORTO = 74,
+        P_RAMA_SINO_BLQ   = 75,
+        P_RAMA_SINO_EPS   = 76,
+        P_CONT_SINO_SI    = 77,
+        P_CONT_SINO_BLQ   = 78;
 
-    public static final int NUM_PROD = 64;
+    public static final int NUM_PROD = 79;
 
     
     //  CODIFICACIÓN DE SÍMBOLOS
@@ -224,9 +247,7 @@ public class Gramatica {
                                        T(TipoToken.ASIGNACION),  NT(VALOR_UMBRAL),
                                        T(TipoToken.PUNTO_COMA) },
         /*  4 */ { NT(SENTENCIA),    T(TipoToken.SI),           NT(CONDICION),
-                                       T(TipoToken.ENTONCES),    T(TipoToken.ESTADO),
-                                       T(TipoToken.ASIGNACION),  T(TipoToken.ESTADO_SISTEMA),
-                                       NT(RAMA_SI_SINO),         T(TipoToken.PUNTO_COMA) },
+                                       T(TipoToken.ENTONCES),    NT(CUERPO_SI) },
         /*  5 */ { NT(SENTENCIA),    T(TipoToken.CALCULAR),     T(TipoToken.PAREN_IZQ),
                                        NT(CALCULAR_CUERPO),
                                        T(TipoToken.PAREN_DER),   T(TipoToken.PUNTO_COMA) },
@@ -301,7 +322,7 @@ public class Gramatica {
                                        T(TipoToken.ESTADO_SISTEMA), T(TipoToken.PUNTO_COMA) },
         /* 48 */ { NT(SENTENCIA),    T(TipoToken.MUESTREO),    T(TipoToken.ASIGNACION),
                                        T(TipoToken.NUMERO),        T(TipoToken.PUNTO_COMA) },
-        /* 49 */ { NT(SENTENCIA),    T(TipoToken.SINO),        T(TipoToken.ASIGNACION),
+        /* 49 */ { NT(SENTENCIA),    T(TipoToken.DEFECTO),     T(TipoToken.ASIGNACION),
                                        T(TipoToken.ESTADO_SISTEMA), T(TipoToken.PUNTO_COMA) },
 
         /* 50 */ { NT(FACTOR),       T(TipoToken.PAREN_IZQ),  NT(EXPRESION),
@@ -345,6 +366,39 @@ public class Gramatica {
                                        T(TipoToken.ID) },
         /* 63 */ { NT(CALCULAR_CUERPO), NT(EXPRESION), T(TipoToken.COMA),
                                        T(TipoToken.ID) },
+
+        // --- Actuadores y bloques estructurados ------------------------------
+        /* 64 */ { NT(SENTENCIA),      T(TipoToken.ACTUADOR),   T(TipoToken.ID),
+                                       T(TipoToken.PUNTO_COMA) },
+        /* 65 */ { NT(SENTENCIA),      T(TipoToken.ID),         T(TipoToken.ASIGNACION),
+                                       NT(EXPRESION),           T(TipoToken.PUNTO_COMA) },
+
+        /* 66 */ { NT(BLOQUE),         T(TipoToken.LLAVE_IZQ),  NT(LISTA_BLOQUE),
+                                       T(TipoToken.LLAVE_DER) },
+        /* 67 */ { NT(LISTA_BLOQUE),   NT(SENT_BLOQUE),         NT(LISTA_BLOQUE) },
+        /* 68 */ { NT(LISTA_BLOQUE) },                               // ε
+
+        /* 69 */ { NT(SENT_BLOQUE),    T(TipoToken.CALCULAR),   T(TipoToken.PAREN_IZQ),
+                                       NT(CALCULAR_CUERPO),     T(TipoToken.PAREN_DER),
+                                       T(TipoToken.PUNTO_COMA) },
+        /* 70 */ { NT(SENT_BLOQUE),    T(TipoToken.ESTADO),     T(TipoToken.ASIGNACION),
+                                       T(TipoToken.ESTADO_SISTEMA), T(TipoToken.PUNTO_COMA) },
+        /* 71 */ { NT(SENT_BLOQUE),    T(TipoToken.ID),         T(TipoToken.ASIGNACION),
+                                       NT(EXPRESION),           T(TipoToken.PUNTO_COMA) },
+        /* 72 */ { NT(SENT_BLOQUE),    T(TipoToken.SI),         NT(CONDICION),
+                                       T(TipoToken.ENTONCES),   NT(CUERPO_SI) },
+
+        /* 73 */ { NT(CUERPO_SI),      NT(BLOQUE),              NT(RAMA_SINO_BLOQUE) },
+        /* 74 */ { NT(CUERPO_SI),      T(TipoToken.ESTADO),     T(TipoToken.ASIGNACION),
+                                       T(TipoToken.ESTADO_SISTEMA), NT(RAMA_SI_SINO),
+                                       T(TipoToken.PUNTO_COMA) },
+
+        /* 75 */ { NT(RAMA_SINO_BLOQUE), T(TipoToken.SINO),     NT(CONTINUA_SINO) },
+        /* 76 */ { NT(RAMA_SINO_BLOQUE) },                           // ε
+
+        /* 77 */ { NT(CONTINUA_SINO),  T(TipoToken.SI),         NT(CONDICION),
+                                       T(TipoToken.ENTONCES),   NT(CUERPO_SI) },
+        /* 78 */ { NT(CONTINUA_SINO),  NT(BLOQUE) },
     };
 
     

@@ -1,5 +1,5 @@
 // ============================================================================
-//  FLUJO DE DATOS — orden, autodependencia y magnitud del umbral
+//  FLUJO DE DATOS â€” orden, autodependencia y magnitud del umbral
 //  Esperado: 4 errores semanticos (2 en la linea 27, 1 en la 31, 1 en la 37).
 // ============================================================================
 
@@ -21,17 +21,17 @@ calcular(voltaje - voltaje_prom, voltaje_desvio);
 
 si voltaje_x2 > voltaje_max entonces estado = PICO;
 
-// --- 2. REGLA 22 — autodependencia ------------------------------------------
+// --- 2. REGLA 22 â€” autodependencia ------------------------------------------
 // 2 errores: el destino ya existia (regla 2) y ademas la senal se calcula a
 // partir de si misma (regla 22).
 calcular(voltaje_x2 * 3, voltaje_x2);
 
-// --- 3. REGLA 21 — uso antes de la definicion ------------------------------
+// --- 3. REGLA 21 â€” uso antes de la definicion ------------------------------
 // 1 error: voltaje_futuro no tiene valor hasta la linea siguiente.
 si voltaje_futuro > voltaje_max entonces estado = PICO;
 calcular(voltaje + 1, voltaje_futuro);
 
-// --- 4. REGLA 23 — umbral de otra magnitud ---------------------------------
+// --- 4. REGLA 23 â€” umbral de otra magnitud ---------------------------------
 // 1 error: los volts no se cruzan nunca con los grados, asi que la condicion
 // nunca se cumple y el estado se queda siempre en el valor por defecto.
 si voltaje_desvio > temp_max entonces estado = PICO;
@@ -41,4 +41,4 @@ si voltaje_futuro < voltaje_max entonces estado = CAIDA;
 si voltaje_prom > voltaje_max entonces estado = INESTABLE;
 si voltaje_prom_ajustado > voltaje_max entonces estado = INESTABLE;
 
-sino = NORMAL;
+defecto = NORMAL;

@@ -431,11 +431,26 @@ PROGRAMA → SENTENCIA PROGRAMA
 ```
 SENTENCIA → SENSOR ID : TIPO_MAGNITUD ;
           | UMBRAL ID : TIPO_MAGNITUD = VALOR_UMBRAL ;
-          | SI CONDICION ENTONCES ESTADO = ESTADO_SISTEMA RAMA_SI_SINO ;
+          | ACTUADOR ID ;
+          | ID = EXPRESION ;
+          | SI CONDICION ENTONCES CUERPO_SI
           | CALCULAR ( CALCULAR_CUERPO ) ;
           | ESTADO = ESTADO_SISTEMA ;
-          | SINO = ESTADO_SISTEMA ;
+          | DEFECTO = ESTADO_SISTEMA ;
           | MUESTREO = NUMERO ;
+
+CUERPO_SI → BLOQUE RAMA_SINO_BLOQUE
+          | ESTADO = ESTADO_SISTEMA RAMA_SI_SINO ;
+
+BLOQUE       → { LISTA_BLOQUE }
+LISTA_BLOQUE → SENT_BLOQUE LISTA_BLOQUE | ε
+SENT_BLOQUE  → CALCULAR ( CALCULAR_CUERPO ) ;
+             | ESTADO = ESTADO_SISTEMA ;
+             | ID = EXPRESION ;
+             | SI CONDICION ENTONCES CUERPO_SI
+
+RAMA_SINO_BLOQUE → SINO CONTINUA_SINO | ε
+CONTINUA_SINO    → SI CONDICION ENTONCES CUERPO_SI | BLOQUE
 ```
 
 ```
@@ -467,12 +482,14 @@ CALCULAR_CUERPO → TIPO_OP , ID
 > de Nyquist contra el que se valida `FRECUENCIA=`. Se declara exactamente una
 > vez y debe ser positiva.
 >
-> **`estado` y `sino`.** `estado = X;` fija el estado inicial de la máquina.
-> `sino = X;` define la salida cuando ninguna regla se cumple.
+> **`estado` y `defecto`.** `estado = X;` fija el estado inicial de la máquina.
+> `defecto = X;` define la salida cuando ninguna regla plana se cumple.
 >
 > **Prioridad de las reglas.** Se evalúan en el orden del fuente y **gana la
-> primera que se cumpla**. Si ninguna se cumple, queda el estado de `sino`. Es
+> primera que se cumpla**. Si ninguna se cumple, queda el estado de `defecto`. Es
 > lo que determina qué reglas son alcanzables y cuáles quedan sombreadas.
+> Para lógica anidada y múltiples salidas (`actuador`), se usan bloques
+> `si ... entonces { ... } sino si ... { ... } sino { ... }`.
 
 ```
 VALOR_UMBRAL → NUMERO
@@ -574,7 +591,7 @@ agrupada —`(a + b) / 2`— o una condición agrupada, y los dos empiezan igual
 separarlos exigiría mirar dos tokens y la gramática dejaría de ser LL(1). Para
 negar una conjunción se escribe su opuesta: `si a <= 10 o b >= 2`.
 
-La rama `sino` de una regla es distinta del `sino = X;` global: aquel dice a qué
+La rama `sino` de una regla es distinta del `defecto = X;` global: aquel dice a qué
 estado se vuelve el sistema cuando **ninguna** regla se cumple, este dice a qué
 se vuelve cuando **esta** regla no.
 
@@ -712,7 +729,7 @@ estado = NORMAL;
 si voltaje > voltaje_max entonces estado = pico;
 si voltaje < voltaje_min entonces estado = caida;
 
-sino = NORMAL;
+defecto = NORMAL;
 ```
 
 ### Ejemplo 3: Cálculos con señal derivada
@@ -758,7 +775,7 @@ calcular(PROMEDIO(CON=corriente, VENTANA=10), corriente_prom);
 calcular(SENO(CON=voltaje, AMPLITUD=100, FRECUENCIA=0.1), voltaje_onda);
 si voltaje_onda > 220 entonces estado = pico;
 
-sino = NORMAL;
+defecto = NORMAL;
 ```
 
 > `PROMEDIO(CON=voltaje, VENTANA=10)` cumple el mínimo de `ELECTRICO` (5 muestras).
@@ -787,7 +804,7 @@ calcular((voltaje + corriente) / 2, par_medio);
 si voltaje_prom_ajustado > voltaje_max entonces estado = PICO;
 si par_medio < 100 entonces estado = CAIDA;
 
-sino = NORMAL;
+defecto = NORMAL;
 ```
 
 Cada línea lee el resultado de las anteriores, en orden. Una señal no puede

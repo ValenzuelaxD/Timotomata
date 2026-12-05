@@ -21,4 +21,4 @@ sensor valor  : MECANICO;
 umbral limite : MECANICO = 40;
 si abs(valor - 5) > limite entonces estado = CAIDA;
 si abs(valor + 10) <= 50 entonces estado = NORMAL;
-sino = NORMAL;
+defecto = NORMAL;

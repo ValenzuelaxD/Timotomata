@@ -6,7 +6,7 @@ package timotomata.parser.ast;
  * <p>La condición es un árbol de {@link Condicion}, no una {@link Expresion}:
  * una expresión numérica no puede ser verdadera o falsa.
  */
-public class Regla {
+public class Regla implements Sentencia {
 
     public Condicion condicion;
     public String estado;
@@ -30,5 +30,10 @@ public class Regla {
     /** {@code true} si la regla declara su propia rama {@code sino}. */
     public boolean tieneRamaSino() {
         return ramaSino != null;
+    }
+
+    @Override
+    public int linea() {
+        return linea;
     }
 }

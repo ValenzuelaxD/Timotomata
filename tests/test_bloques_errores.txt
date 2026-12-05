@@ -1,0 +1,32 @@
+// ============================================================================
+//  TEST NEGATIVO DE BLOQUES Y ACTUADORES
+//  Esperado: 0 lexicos, 0 sintacticos, 4 semanticos.
+// ============================================================================
+
+muestreo = 0.01;
+
+sensor voltaje     : ELECTRICO;
+sensor temperatura : TERMICO;
+
+actuador alarma;
+
+umbral voltaje_max : ELECTRICO = 230;
+umbral temp_max    : TERMICO   = 80;
+
+estado = NORMAL;
+
+si voltaje > voltaje_max entonces {
+    // Error 1: actuador no declarado
+    ventilador_inexistente = 1;
+
+    // Error 2: asignar a un sensor en lugar de un actuador
+    voltaje = 200;
+
+    // Error 3: division entre cero dentro de un bloque
+    alarma = voltaje / 0;
+} sino si voltaje > temp_max entonces {
+    // Error 4: incompatibilidad de magnitudes (ELECTRICO vs TERMICO) en condicion de bloque
+    estado = INESTABLE;
+} sino {
+    alarma = 0;
+}

@@ -1,0 +1,66 @@
+/* ============================================================================
+   TEST DE BLOQUES ESTRUCTURADOS, SINO SI Y ACTUADORES — Timotomata
+   Ejercita bloques { ... }, si anidados, sino si, sino { ... }, calcular
+   condicional dentro de bloques, declaración y asignación a actuadores, y
+   defecto = NORMAL;.
+   ============================================================================ */
+
+muestreo = 0.01;
+
+// Entradas físicas
+sensor voltaje     : ELECTRICO;
+sensor temperatura : TERMICO;
+
+// Salidas / actuadores del controlador
+actuador ventilador;
+actuador corte_energia;
+actuador alarma;
+actuador nivel_pwm;
+
+// Umbrales
+umbral voltaje_max : ELECTRICO = 240;
+umbral voltaje_min : ELECTRICO = 180;
+umbral temp_max    : TERMICO   = 80;
+umbral temp_crit   : TERMICO   = 110;
+
+estado = NORMAL;
+
+// Cálculo base en cada tick
+calcular(PROMEDIO(CON=voltaje, VENTANA=10), voltaje_prom);
+
+// Flujo estructurado con bloques anidados y actuadores
+si voltaje > voltaje_max entonces {
+    calcular(voltaje - voltaje_max, exceso);
+
+    si temperatura > temp_max y exceso > 15 entonces {
+        estado = INESTABLE;
+        ventilador = 1;
+        corte_energia = 1;
+        alarma = 1;
+        nivel_pwm = exceso * 2;
+    } sino {
+        estado = PICO;
+        ventilador = 1;
+        corte_energia = 0;
+        alarma = 1;
+        nivel_pwm = exceso;
+    }
+} sino si voltaje < voltaje_min entonces {
+    estado = CAIDA;
+    ventilador = 0;
+    corte_energia = 0;
+    alarma = 1;
+    nivel_pwm = 0;
+} sino si temperatura > temp_crit o voltaje_prom > voltaje_max entonces {
+    estado = INESTABLE;
+    ventilador = 1;
+    corte_energia = 1;
+    alarma = 1;
+    nivel_pwm = 100;
+} sino {
+    estado = NORMAL;
+    ventilador = 0;
+    corte_energia = 0;
+    alarma = 0;
+    nivel_pwm = 0;
+}

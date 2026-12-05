@@ -135,6 +135,7 @@ public class AnalizadorSemantico {
         regla21OrdenDefinicion(programa, errores);
         regla22Autodependencia(programa, errores);
         regla23UmbralDeOtraMagnitud(programa, errores);
+        regla24BloquesYActuadores(programa, errores);
 
         ordenarPorLinea(errores);
         return errores;
@@ -180,10 +181,11 @@ public class AnalizadorSemantico {
      * que la regla 20 la señale por separado.
      */
     private void resolverTiposDeSenales(Programa programa) {
+        List<Calculo> todos = todosLosCalculos(programa);
         boolean cambio;
         do {
             cambio = false;
-            for (Calculo c : programa.calculos) {
+            for (Calculo c : todos) {
                 Simbolo destino = programa.simbolos.buscar(c.destino);
                 if (destino == null || destino.tipo() != null) continue;
 
@@ -196,6 +198,28 @@ public class AnalizadorSemantico {
                 }
             }
         } while (cambio);
+    }
+
+    private List<Calculo> todosLosCalculos(Programa programa) {
+        List<Calculo> acc = new ArrayList<>(programa.calculos);
+        for (Sentencia s : programa.sentencias) {
+            if (!(s instanceof Calculo)) {
+                recolectarCalculos(s, acc);
+            }
+        }
+        return acc;
+    }
+
+    private void recolectarCalculos(Sentencia s, List<Calculo> acc) {
+        if (s == null) return;
+        if (s instanceof Calculo c) {
+            acc.add(c);
+        } else if (s instanceof Bloque b) {
+            for (Sentencia hija : b.sentencias) recolectarCalculos(hija, acc);
+        } else if (s instanceof SiBloque sb) {
+            recolectarCalculos(sb.entonces, acc);
+            recolectarCalculos(sb.sino, acc);
+        }
     }
 
     /**
@@ -236,7 +260,7 @@ public class AnalizadorSemantico {
      * dos veces por el mismo error solo hace más ruidoso el diagnóstico.
      */
     private boolean esSintetica(Programa programa, String nombre) {
-        for (Calculo c : programa.calculos) {
+        for (Calculo c : todosLosCalculos(programa)) {
             if (!nombre.equals(c.destino)) continue;
             String op = c.operacion == null ? "" : c.operacion.toLowerCase();
             return op.equals("seno") || op.equals("coseno") || op.equals("cuadrada");
@@ -275,11 +299,157 @@ public class AnalizadorSemantico {
     private static boolean esProgramaVacio(Programa programa) {
         return programa.sensoresDeclarados.isEmpty()
             && programa.umbrales.isEmpty()
+            && programa.actuadores.isEmpty()
             && programa.reglas.isEmpty()
             && programa.calculos.isEmpty()
+            && programa.sentencias.isEmpty()
             && programa.muestreo == null
             && programa.estadoInicial == null
             && programa.estadoPorDefecto == null;
+    }
+
+    // =============================================================
+    //  BLOQUES ESTRUCTURADOS Y ACTUADORES
+    // =============================================================
+
+    private void regla24BloquesYActuadores(Programa programa, List<String> errores) {
+        for (Sentencia s : programa.sentencias) {
+            if (s instanceof SiBloque || s instanceof AsignacionActuador) {
+                validarSentenciaEstructurada(s, programa, errores);
+            }
+        }
+    }
+
+    private void validarSentenciaEstructurada(
+            Sentencia s, Programa programa, List<String> errores) {
+        if (s == null) return;
+        if (s instanceof AsignacionActuador a) {
+            Simbolo dst = programa.simbolos.buscar(a.actuador);
+            if (dst == null) {
+                err(errores, a.linea, "actuador '" + a.actuador
+                    + "' no declarado: debe declararse con 'actuador " + a.actuador + ";'.");
+            } else if (dst.clase() != Simbolo.Clase.ACTUADOR) {
+                err(errores, a.linea, "'" + a.actuador + "' es un "
+                    + dst.clase().name().toLowerCase()
+                    + ", no un actuador: solo se puede asignar a salidas declaradas con 'actuador'.");
+            }
+            validarExpresionEnBloque(a.expresion, a.linea, programa, errores);
+        } else if (s instanceof SiBloque sb) {
+            validarCondicionEnBloque(sb.condicion, sb.linea, programa, errores);
+            validarSentenciaEstructurada(sb.entonces, programa, errores);
+            validarSentenciaEstructurada(sb.sino, programa, errores);
+        } else if (s instanceof Bloque b) {
+            for (Sentencia hija : b.sentencias) {
+                validarSentenciaEstructurada(hija, programa, errores);
+            }
+        } else if (s instanceof Calculo c) {
+            if (c.esExpresion()) {
+                validarExpresionEnBloque(c.expresion, c.linea, programa, errores);
+            } else {
+                for (String canal : c.canales()) {
+                    if (!programa.simbolos.declarado(canal)) {
+                        err(errores, c.linea, "identificador '" + canal
+                            + "' no declarado en calcular().");
+                    }
+                }
+            }
+        } else if (s instanceof Regla r) {
+            validarCondicionEnBloque(r.condicion, r.linea, programa, errores);
+        }
+    }
+
+    private void validarCondicionEnBloque(
+            Condicion cond, int linea, Programa programa, List<String> errores) {
+        if (cond == null) return;
+        if (cond instanceof Comparacion comp) {
+            validarExpresionEnBloque(comp.izquierda, linea, programa, errores);
+            validarExpresionEnBloque(comp.derecha, linea, programa, errores);
+            TipoSensor tIzq = primerTipoDeExpresion(comp.izquierda, programa);
+            TipoSensor tDer = primerTipoDeExpresion(comp.derecha, programa);
+            if (tIzq != null && tDer != null && tIzq != tDer) {
+                err(errores, linea, "incompatibilidad de tipos en condicion: "
+                    + tIzq.etiqueta() + " frente a " + tDer.etiqueta() + ".");
+            }
+        } else if (cond instanceof Conector con) {
+            validarCondicionEnBloque(con.izquierda, linea, programa, errores);
+            validarCondicionEnBloque(con.derecha, linea, programa, errores);
+        } else if (cond instanceof Negado neg) {
+            validarCondicionEnBloque(neg.condicion, linea, programa, errores);
+        }
+    }
+
+    private void validarExpresionEnBloque(
+            Expresion e, int linea, Programa programa, List<String> errores) {
+        if (e == null) return;
+        Map<TipoSensor, String> tiposEnExpr = new LinkedHashMap<>();
+        for (String v : Expressiones.variables(e)) {
+            Simbolo s = programa.simbolos.buscar(v);
+            if (s == null) {
+                err(errores, linea, "identificador '" + v
+                    + "' no declarado: debe definirse con 'sensor', 'umbral', 'calcular' o 'actuador'.");
+            } else if (esMedible(s) && s.tipo() != null) {
+                tiposEnExpr.putIfAbsent(s.tipo(), v);
+            }
+        }
+        if (tiposEnExpr.size() > 1) {
+            Iterator<Map.Entry<TipoSensor, String>> it = tiposEnExpr.entrySet().iterator();
+            Map.Entry<TipoSensor, String> a = it.next();
+            Map.Entry<TipoSensor, String> b = it.next();
+            err(errores, linea, "la expresion combina senales de magnitudes incompatibles: '"
+                + a.getValue() + "' (" + a.getKey().etiqueta() + ") y '"
+                + b.getValue() + "' (" + b.getKey().etiqueta() + ").");
+        }
+        verificarDivCeroEnBloque(e, linea, errores);
+    }
+
+    private void verificarDivCeroEnBloque(Expresion e, int linea, List<String> errores) {
+        if (e instanceof Binaria b) {
+            if ("/".equals(b.operador)) {
+                Double den = evaluarConstanteSimple(b.derecha);
+                if (den != null && den == 0.0) {
+                    err(errores, linea, "division entre cero constante: el denominador (" + den + ") vale 0.");
+                }
+            }
+            verificarDivCeroEnBloque(b.izquierda, linea, errores);
+            verificarDivCeroEnBloque(b.derecha, linea, errores);
+        } else if (e instanceof Negacion n) {
+            verificarDivCeroEnBloque(n.expresion, linea, errores);
+        } else if (e instanceof Abs a) {
+            verificarDivCeroEnBloque(a.expresion, linea, errores);
+        }
+    }
+
+    private static Double evaluarConstanteSimple(Expresion e) {
+        if (e instanceof Numero n) return n.valor;
+        if (e instanceof Negacion n) {
+            Double v = evaluarConstanteSimple(n.expresion);
+            return v == null ? null : -v;
+        }
+        if (e instanceof Abs a) {
+            Double v = evaluarConstanteSimple(a.expresion);
+            return v == null ? null : Math.abs(v);
+        }
+        if (e instanceof Binaria b) {
+            Double l = evaluarConstanteSimple(b.izquierda);
+            Double r = evaluarConstanteSimple(b.derecha);
+            if (l == null || r == null) return null;
+            return switch (b.operador) {
+                case "+" -> l + r;
+                case "-" -> l - r;
+                case "*" -> l * r;
+                case "/" -> r == 0.0 ? null : l / r;
+                default -> null;
+            };
+        }
+        return null;
+    }
+
+    private TipoSensor primerTipoDeExpresion(Expresion e, Programa programa) {
+        for (String v : Expressiones.variables(e)) {
+            Simbolo s = programa.simbolos.buscar(v);
+            if (s != null && s.tipo() != null) return s.tipo();
+        }
+        return null;
     }
 
     /**
@@ -1013,7 +1183,7 @@ public class AnalizadorSemantico {
      * probable es que se haya olvidado el destino.
      */
     private void regla22Autodependencia(Programa programa, List<String> errores) {
-        for (Calculo c : programa.calculos) {
+        for (Calculo c : todosLosCalculos(programa)) {
             if (c.origenes().contains(c.destino)) {
                 err(errores, c.linea, "autodependencia: '" + c.destino
                     + "' se calcula a partir de si mismo. El resultado se leeria"

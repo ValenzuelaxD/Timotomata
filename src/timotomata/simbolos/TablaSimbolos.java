@@ -98,6 +98,11 @@ public class TablaSimbolos {
         return registrar(nombre, Simbolo.Clase.SENAL, tipo, null, linea);
     }
 
+    /** Registra un actuador/salida: {@code actuador ventilador;}. */
+    public Simbolo declararActuador(String nombre, int linea) {
+        return registrar(nombre, Simbolo.Clase.ACTUADOR, null, null, linea);
+    }
+
     // =============================================================
     //  FLUJO DE DATOS
     // =============================================================

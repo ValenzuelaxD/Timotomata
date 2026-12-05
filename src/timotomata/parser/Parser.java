@@ -113,7 +113,8 @@ public class Parser {
             if (t == TipoToken.SENSOR || t == TipoToken.UMBRAL
                 || t == TipoToken.SI || t == TipoToken.CALCULAR
                 || t == TipoToken.ESTADO || t == TipoToken.MUESTREO
-                || t == TipoToken.EOF) {
+                || t == TipoToken.DEFECTO || t == TipoToken.ACTUADOR
+                || t == TipoToken.LLAVE_DER || t == TipoToken.EOF) {
                 return; // no consumir — es el inicio de la siguiente sentencia
             }
             avanzar();
@@ -131,7 +132,7 @@ public class Parser {
     private void sentencia(NodoDerivacion nodo) {
         int prod = Gramatica.obtenerProduccion(Gramatica.SENTENCIA, ver().tipo);
         if (prod == -1) {
-            throw error("Se esperaba SENSOR, UMBRAL, SI, CALCULAR, ESTADO, SINO o MUESTREO" + contexto());
+            throw error("Se esperaba SENSOR, UMBRAL, ACTUADOR, SI, CALCULAR, ESTADO, DEFECTO, MUESTREO o asignacion" + contexto());
         }
 
         switch (prod) {
@@ -182,73 +183,19 @@ public class Parser {
                 nodo.agregarHijo(nCond);
                 Condicion cond = (Condicion) ultimoValorSemantico;
                 Token t3 = consumir(TipoToken.ENTONCES, "Se esperaba ENTONCES");
-                Token t4 = consumir(TipoToken.ESTADO, "Se esperaba ESTADO");
-                Token t5 = consumir(TipoToken.ASIGNACION, "Se esperaba =");
-                Token t6 = consumir(TipoToken.ESTADO_SISTEMA,
-                    "Se esperaba NORMAL, PICO, CAIDA o INESTABLE");
                 nodo.agregarHijo(t(t3));
-                nodo.agregarHijo(t(t4));
-                nodo.agregarHijo(t(t5));
-                nodo.agregarHijo(t(t6));
 
-                Regla regla = new Regla(cond, t6.lexema, t1.linea);
-
-                // Rama sino de esta regla concreta. Es distinto del `sino = X;`
-                // global: aquel dice a qué estado se vuelve el sistema cuando
-                // ninguna regla se cumple; este dice a qué se vuelve cuando
-                // esta regla no.
-                if (ver().tipo == TipoToken.SINO) {
-                    Token t8 = consumir(TipoToken.SINO, "Se esperaba SINO");
-                    Token t9 = consumir(TipoToken.ESTADO, "Se esperaba ESTADO");
-                    Token t10 = consumir(TipoToken.ASIGNACION, "Se esperaba =");
-                    Token t11 = consumir(TipoToken.ESTADO_SISTEMA,
-                        "Se esperaba NORMAL, PICO, CAIDA o INESTABLE");
-                    nodo.agregarHijo(t(t8));
-                    nodo.agregarHijo(t(t9));
-                    nodo.agregarHijo(t(t10));
-                    nodo.agregarHijo(t(t11));
-                    regla.ramaSino = cond;
-                    regla.estadoSino = t11.lexema;
+                Sentencia s = cuerpoSi(nodo, cond, t1.linea);
+                if (s instanceof Regla r) {
+                    programa.reglas.add(r);
                 }
-
-                Token t7 = consumir(TipoToken.PUNTO_COMA, "Se esperaba ;");
-                nodo.agregarHijo(t(t7));
-                programa.reglas.add(regla);
+                programa.sentencias.add(s);
                 break;
             }
             case Gramatica.P_SENT_CALCULAR: {
-                Token t1 = consumir(TipoToken.CALCULAR, "Se esperaba CALCULAR");
-                Token t2 = consumir(TipoToken.PAREN_IZQ, "Se esperaba (");
-                nodo.agregarHijo(t(t1));
-                nodo.agregarHijo(t(t2));
-
-                Calculo calculo = new Calculo();
-                calculo.linea = t1.linea;
-
-                NodoDerivacion nCuerpo = new NodoDerivacion("CALCULAR_CUERPO");
-                calcularCuerpo(nCuerpo, calculo);
-                nodo.agregarHijo(nCuerpo);
-
-                Token t6 = consumir(TipoToken.PAREN_DER, "Se esperaba )");
-                Token t7 = consumir(TipoToken.PUNTO_COMA, "Se esperaba ;");
-                nodo.agregarHijo(t(t6));
-                nodo.agregarHijo(t(t7));
-
+                Calculo calculo = parsearCalculo(nodo);
                 programa.calculos.add(calculo);
-
-                // Los canales de entrada también son usos. Sin esto, una señal
-                // que solo se lee como CON= de otro calculo quedaría marcada
-                // como no leída, y la regla 26 daría un falso positivo.
-                for (String canal : calculo.canales()) {
-                    programa.simbolos.registrarUso(canal, t1.linea);
-                }
-
-                // Arista del grafo de flujo de datos: el destino depende de lo
-                // que la transformación lee. Para una operación nombrada son
-                // sus CON=; para una expresión, las variables que aparecen. Un
-                // generador no lee nada y queda sin aristas.
-                programa.simbolos.registrarCalculo(
-                    calculo.resultado(), calculo.origenes());
+                programa.sentencias.add(calculo);
                 break;
             }
             case Gramatica.P_SENT_ESTADO: {
@@ -265,8 +212,8 @@ public class Parser {
                 programa.lineaEstadoInicial = t1.linea;
                 break;
             }
-            case Gramatica.P_SENT_SINO: {
-                Token t1 = consumir(TipoToken.SINO, "Se esperaba SINO");
+            case Gramatica.P_SENT_DEFECTO: {
+                Token t1 = consumir(TipoToken.DEFECTO, "Se esperaba DEFECTO");
                 Token t2 = consumir(TipoToken.ASIGNACION, "Se esperaba =");
                 Token t3 = consumir(TipoToken.ESTADO_SISTEMA,
                     "Se esperaba NORMAL, PICO, CAIDA o INESTABLE");
@@ -293,7 +240,210 @@ public class Parser {
                 programa.lineaMuestreo = t1.linea;
                 break;
             }
+            case Gramatica.P_SENT_ACTUADOR: {
+                Token t1 = consumir(TipoToken.ACTUADOR, "Se esperaba ACTUADOR");
+                Token t2 = consumir(TipoToken.ID, "Se esperaba el nombre del actuador");
+                Token t3 = consumir(TipoToken.PUNTO_COMA, "Se esperaba ;");
+                nodo.agregarHijo(t(t1));
+                nodo.agregarHijo(t(t2));
+                nodo.agregarHijo(t(t3));
+                programa.actuadores.add(t2.lexema);
+                programa.simbolos.declararActuador(t2.lexema, t1.linea);
+                break;
+            }
+            case Gramatica.P_SENT_ASIG_ACT: {
+                AsignacionActuador asig = parsearAsignacionActuador(nodo);
+                programa.sentencias.add(asig);
+                break;
+            }
         }
+    }
+
+    private Calculo parsearCalculo(NodoDerivacion nodo) {
+        Token t1 = consumir(TipoToken.CALCULAR, "Se esperaba CALCULAR");
+        Token t2 = consumir(TipoToken.PAREN_IZQ, "Se esperaba (");
+        nodo.agregarHijo(t(t1));
+        nodo.agregarHijo(t(t2));
+
+        Calculo calculo = new Calculo();
+        calculo.linea = t1.linea;
+
+        NodoDerivacion nCuerpo = new NodoDerivacion("CALCULAR_CUERPO");
+        calcularCuerpo(nCuerpo, calculo);
+        nodo.agregarHijo(nCuerpo);
+
+        Token t6 = consumir(TipoToken.PAREN_DER, "Se esperaba )");
+        Token t7 = consumir(TipoToken.PUNTO_COMA, "Se esperaba ;");
+        nodo.agregarHijo(t(t6));
+        nodo.agregarHijo(t(t7));
+
+        for (String canal : calculo.canales()) {
+            programa.simbolos.registrarUso(canal, t1.linea);
+        }
+        programa.simbolos.registrarCalculo(
+            calculo.resultado(), calculo.origenes());
+        return calculo;
+    }
+
+    private AsignacionActuador parsearAsignacionActuador(NodoDerivacion nodo) {
+        Token t1 = consumir(TipoToken.ID, "Se esperaba el nombre del actuador");
+        Token t2 = consumir(TipoToken.ASIGNACION, "Se esperaba =");
+        nodo.agregarHijo(t(t1));
+        nodo.agregarHijo(t(t2));
+        NodoDerivacion nExpr = expresion();
+        Expresion expr = (Expresion) ultimoValorSemantico;
+        marcarUso(expr);
+        programa.simbolos.registrarUso(t1.lexema, t1.linea);
+        nodo.agregarHijo(nExpr);
+        Token t3 = consumir(TipoToken.PUNTO_COMA, "Se esperaba ;");
+        nodo.agregarHijo(t(t3));
+        return new AsignacionActuador(t1.lexema, expr, t1.linea);
+    }
+
+    private Sentencia cuerpoSi(NodoDerivacion padre, Condicion cond, int linea) {
+        NodoDerivacion nodo = new NodoDerivacion("CUERPO_SI");
+        padre.agregarHijo(nodo);
+
+        int prod = Gramatica.obtenerProduccion(Gramatica.CUERPO_SI, ver().tipo);
+        if (prod == Gramatica.P_CUERPO_SI_BLQ) {
+            Bloque entonces = bloque(nodo);
+            Sentencia sino = ramaSinoBloque(nodo);
+            return new SiBloque(cond, entonces, sino, linea);
+        }
+        if (prod == Gramatica.P_CUERPO_SI_CORTO) {
+            Token t4 = consumir(TipoToken.ESTADO, "Se esperaba ESTADO");
+            Token t5 = consumir(TipoToken.ASIGNACION, "Se esperaba =");
+            Token t6 = consumir(TipoToken.ESTADO_SISTEMA,
+                "Se esperaba NORMAL, PICO, CAIDA o INESTABLE");
+            nodo.agregarHijo(t(t4));
+            nodo.agregarHijo(t(t5));
+            nodo.agregarHijo(t(t6));
+
+            Regla regla = new Regla(cond, t6.lexema, linea);
+            if (ver().tipo == TipoToken.SINO) {
+                Token t8 = consumir(TipoToken.SINO, "Se esperaba SINO");
+                Token t9 = consumir(TipoToken.ESTADO, "Se esperaba ESTADO");
+                Token t10 = consumir(TipoToken.ASIGNACION, "Se esperaba =");
+                Token t11 = consumir(TipoToken.ESTADO_SISTEMA,
+                    "Se esperaba NORMAL, PICO, CAIDA o INESTABLE");
+                nodo.agregarHijo(t(t8));
+                nodo.agregarHijo(t(t9));
+                nodo.agregarHijo(t(t10));
+                nodo.agregarHijo(t(t11));
+                regla.ramaSino = cond;
+                regla.estadoSino = t11.lexema;
+            }
+            Token t7 = consumir(TipoToken.PUNTO_COMA, "Se esperaba ;");
+            nodo.agregarHijo(t(t7));
+            return regla;
+        }
+        throw error("Se esperaba '{' o 'estado' despues de ENTONCES" + contexto());
+    }
+
+    private Bloque bloque(NodoDerivacion padre) {
+        NodoDerivacion nodo = new NodoDerivacion("BLOQUE");
+        padre.agregarHijo(nodo);
+        Token tIzq = consumir(TipoToken.LLAVE_IZQ, "Se esperaba '{'");
+        nodo.agregarHijo(t(tIzq));
+        Bloque blq = new Bloque(tIzq.linea);
+        listaBloque(nodo, blq);
+        Token tDer = consumir(TipoToken.LLAVE_DER, "Se esperaba '}'");
+        nodo.agregarHijo(t(tDer));
+        return blq;
+    }
+
+    private void listaBloque(NodoDerivacion padre, Bloque blq) {
+        NodoDerivacion nodo = new NodoDerivacion("LISTA_BLOQUE");
+        nodo.sintetico = true;
+        padre.agregarHijo(nodo);
+
+        while (actual < tokens.size() && ver().tipo != TipoToken.EOF) {
+            int prod = Gramatica.obtenerProduccion(Gramatica.LISTA_BLOQUE, ver().tipo);
+            if (prod == Gramatica.P_LISTA_BLQ_EPS) {
+                return;
+            }
+            if (prod != Gramatica.P_LISTA_BLQ_REC) {
+                erroresSintacticos.add("Error sintactico en linea " + ver().linea
+                    + ": Se esperaba una sentencia dentro del bloque o '}'" + contexto());
+                avanzar();
+                sincronizar();
+                continue;
+            }
+            NodoDerivacion nSent = new NodoDerivacion("SENT_BLOQUE");
+            try {
+                blq.sentencias.add(sentBloque(nSent));
+                nodo.agregarHijo(nSent);
+            } catch (RuntimeException e) {
+                erroresSintacticos.add(e.getMessage());
+                sincronizar();
+            }
+        }
+    }
+
+    private Sentencia sentBloque(NodoDerivacion nodo) {
+        int prod = Gramatica.obtenerProduccion(Gramatica.SENT_BLOQUE, ver().tipo);
+        return switch (prod) {
+            case Gramatica.P_SB_CALCULAR -> parsearCalculo(nodo);
+            case Gramatica.P_SB_ESTADO -> {
+                Token t1 = consumir(TipoToken.ESTADO, "Se esperaba ESTADO");
+                Token t2 = consumir(TipoToken.ASIGNACION, "Se esperaba =");
+                Token t3 = consumir(TipoToken.ESTADO_SISTEMA,
+                    "Se esperaba NORMAL, PICO, CAIDA o INESTABLE");
+                Token t4 = consumir(TipoToken.PUNTO_COMA, "Se esperaba ;");
+                nodo.agregarHijo(t(t1));
+                nodo.agregarHijo(t(t2));
+                nodo.agregarHijo(t(t3));
+                nodo.agregarHijo(t(t4));
+                yield new AsignacionEstado(t3.lexema, t1.linea);
+            }
+            case Gramatica.P_SB_ASIG_ACT -> parsearAsignacionActuador(nodo);
+            case Gramatica.P_SB_SI -> {
+                Token t1 = consumir(TipoToken.SI, "Se esperaba SI");
+                nodo.agregarHijo(t(t1));
+                NodoDerivacion nCond = condicion();
+                nodo.agregarHijo(nCond);
+                Condicion cond = (Condicion) ultimoValorSemantico;
+                Token t3 = consumir(TipoToken.ENTONCES, "Se esperaba ENTONCES");
+                nodo.agregarHijo(t(t3));
+                yield cuerpoSi(nodo, cond, t1.linea);
+            }
+            default -> throw error("Se esperaba CALCULAR, ESTADO, SI o asignacion a actuador" + contexto());
+        };
+    }
+
+    private Sentencia ramaSinoBloque(NodoDerivacion padre) {
+        NodoDerivacion nodo = new NodoDerivacion("RAMA_SINO_BLOQUE");
+        nodo.sintetico = true;
+        padre.agregarHijo(nodo);
+
+        int prod = Gramatica.obtenerProduccion(Gramatica.RAMA_SINO_BLOQUE, ver().tipo);
+        if (prod != Gramatica.P_RAMA_SINO_BLQ) {
+            return null;
+        }
+        Token tSino = consumir(TipoToken.SINO, "Se esperaba SINO");
+        nodo.agregarHijo(t(tSino));
+        return continuaSino(nodo);
+    }
+
+    private Sentencia continuaSino(NodoDerivacion padre) {
+        NodoDerivacion nodo = new NodoDerivacion("CONTINUA_SINO");
+        padre.agregarHijo(nodo);
+
+        int prod = Gramatica.obtenerProduccion(Gramatica.CONTINUA_SINO, ver().tipo);
+        if (prod == Gramatica.P_CONT_SINO_SI) {
+            Token tSi = consumir(TipoToken.SI, "Se esperaba SI");
+            nodo.agregarHijo(t(tSi));
+            NodoDerivacion nCond = condicion();
+            nodo.agregarHijo(nCond);
+            Condicion cond = (Condicion) ultimoValorSemantico;
+            Token tEnt = consumir(TipoToken.ENTONCES, "Se esperaba ENTONCES");
+            nodo.agregarHijo(t(tEnt));
+            return cuerpoSi(nodo, cond, tSi.linea);
+        }
+        if (prod == Gramatica.P_CONT_SINO_BLQ) {
+            return bloque(nodo);
+        }
+        throw error("Se esperaba 'si' o '{' despues de SINO" + contexto());
     }
 
     

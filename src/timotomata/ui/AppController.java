@@ -37,6 +37,8 @@ import timotomata.intermedio.Cuadruplo;
 import timotomata.intermedio.GeneradorCuadruplos;
 import timotomata.intermedio.TablaCuadruplos;
 import timotomata.lexer.*;
+import timotomata.optimizacion.OptimizadorCuadruplos;
+import timotomata.optimizacion.ResultadoOptimizacion;
 import timotomata.parser.*;
 import timotomata.parser.ast.*;
 import timotomata.semantic.AnalizadorSemantico;
@@ -150,13 +152,24 @@ public class AppController {
     private TableView<Cuadruplo> tablaCuadruplos;
     private ObservableList<Cuadruplo> cuadruplosData = FXCollections.observableArrayList();
 
+    // ─── Código optimizado ───
+    private TableView<Cuadruplo> tablaOptimizados;
+    private ObservableList<Cuadruplo> optimizadosData = FXCollections.observableArrayList();
+    private VBox panelResumenOpt;
+    private Label lblOptCuadruplos;
+    private Label lblOptReduccion;
+    private Label lblOptTemporales;
+    private Label lblOptSaltos;
+    private FlowPane chipsTecnicasOpt;
+
     // ─── Estado del documento ───
     private boolean dirty = false;
     private boolean cargandoDocumento = false;
 
     // ─── Palabras reservadas para sugerencias ───
     private static final String[] PALABRAS_RESERVADAS = {
-        "sensor", "umbral", "si", "entonces", "estado", "sino", "muestreo",
+        "sensor", "umbral", "actuador", "si", "entonces", "estado", "sino",
+        "defecto", "muestreo",
         "abs", "calcular", "normal", "pico", "caida", "inestable",
         "seno", "coseno", "cuadrada", "promedio", "maximo", "suma",
         "amplitud", "frecuencia", "ventana", "con",
@@ -393,11 +406,42 @@ public class AppController {
         });
 
         // RichTextFX usa Ctrl+Shift+Z para rehacer; el menú anuncia Ctrl+Y.
-        // Se aceptan las dos combinaciones.
+        // Además se maneja indentación inteligente tipo IDE (Enter, Tab, Shift+Tab).
         editor.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
             if (e.isShortcutDown() && e.isShiftDown() && e.getCode() == KeyCode.Z) {
                 editor.redo();
                 e.consume();
+                return;
+            }
+            if (e.getCode() == KeyCode.ENTER
+                    && !e.isShortcutDown() && !e.isAltDown() && !e.isShiftDown()) {
+                manejarEnterIndentado();
+                e.consume();
+                return;
+            }
+            if (e.getCode() == KeyCode.TAB && !e.isShortcutDown() && !e.isAltDown()) {
+                if (e.isShiftDown()) {
+                    desindentarLineaActual();
+                } else {
+                    editor.replaceSelection("    ");
+                }
+                e.consume();
+            }
+        });
+
+        // Al escribir '}' en una línea con solo sangría, reduce un nivel automáticamente.
+        editor.addEventFilter(KeyEvent.KEY_TYPED, e -> {
+            if ("}".equals(e.getCharacter()) && editor.getSelection().getLength() == 0) {
+                int par = editor.getCurrentParagraph();
+                int col = editor.getCaretColumn();
+                String linea = editor.getParagraph(par).getText();
+                String antes = linea.substring(0, Math.min(col, linea.length()));
+                if (!antes.isEmpty() && antes.isBlank()) {
+                    int quitar = antes.endsWith("\t") ? 1 : Math.min(4, antes.length());
+                    int caret = editor.getCaretPosition();
+                    editor.replaceText(caret - quitar, caret, "}");
+                    e.consume();
+                }
             }
         });
 
@@ -795,9 +839,62 @@ public class AppController {
         crearPanelDerivacion();
 
         // ─── Cuádruplos (código intermedio) ───
-        tablaCuadruplos = new TableView<>(cuadruplosData);
-        tablaCuadruplos.setPlaceholder(placeholder("Los cuádruplos se generan cuando el código compila"));
-        tablaCuadruplos.setStyle("-fx-control-inner-background: #1e1e2e;"
+        tablaCuadruplos = crearTablaCuadruplos(
+            cuadruplosData, "Los cuádruplos se generan cuando el código compila");
+
+        // ─── Código optimizado ───
+        tablaOptimizados = crearTablaCuadruplos(
+            optimizadosData, "El código optimizado se genera cuando el código compila");
+
+        lblOptCuadruplos = new Label();
+        lblOptCuadruplos.getStyleClass().add("tm-opt-metrica-principal");
+        lblOptReduccion = new Label();
+        lblOptReduccion.getStyleClass().add("tm-opt-badge-ok");
+        lblOptTemporales = new Label();
+        lblOptTemporales.getStyleClass().add("tm-opt-metrica");
+        lblOptSaltos = new Label();
+        lblOptSaltos.getStyleClass().add("tm-opt-metrica");
+
+        Label sep1 = new Label("·");
+        sep1.getStyleClass().add("tm-opt-sep");
+        Label sep2 = new Label("·");
+        sep2.getStyleClass().add("tm-opt-sep");
+
+        FlowPane filaMetricas = new FlowPane(8, 4,
+            lblOptCuadruplos, lblOptReduccion, sep1, lblOptTemporales, sep2, lblOptSaltos);
+        filaMetricas.setAlignment(Pos.CENTER_LEFT);
+
+        chipsTecnicasOpt = new FlowPane(6, 4);
+        chipsTecnicasOpt.setAlignment(Pos.CENTER_LEFT);
+
+        panelResumenOpt = new VBox(6, filaMetricas, chipsTecnicasOpt);
+        panelResumenOpt.getStyleClass().add("tm-opt-resumen");
+        panelResumenOpt.setVisible(false);
+        panelResumenOpt.setManaged(false);
+
+        VBox contenedorOptimizado = new VBox(panelResumenOpt, tablaOptimizados);
+        VBox.setVgrow(tablaOptimizados, Priority.ALWAYS);
+
+        // ─── Una sola columna de pestañas planas para todo el panel derecho ───
+        TabPane pestanas = new TabPane(
+            new Tab("TOKENS", envolver(tokenTable)),
+            new Tab("SÍMBOLOS", envolver(tablaSimbolos)),
+            new Tab("AST", envolver(astContenedor)),
+            new Tab("DERIVACIÓN", envolver(derivacionPanel)),
+            new Tab("CUÁDRUPLOS", envolver(tablaCuadruplos)),
+            new Tab("OPTIMIZADO", envolver(contenedorOptimizado))
+        );
+        pestanas.getStyleClass().add("tm-tab-pane");
+        pestanas.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        return pestanas;
+    }
+
+    /** Crea una tabla de cuádruplos con formato uniforme y salto a línea del editor. */
+    private TableView<Cuadruplo> crearTablaCuadruplos(
+            ObservableList<Cuadruplo> datos, String textoVacio) {
+        TableView<Cuadruplo> tabla = new TableView<>(datos);
+        tabla.setPlaceholder(placeholder(textoVacio));
+        tabla.setStyle("-fx-control-inner-background: #1e1e2e;"
             + " -fx-table-cell-border-color: #313244;"
             + " -fx-text-fill: #cdd6f4;"
             + " -fx-font-family: 'Consolas', monospace;"
@@ -806,39 +903,102 @@ public class AppController {
         TableColumn<Cuadruplo, Number> colCuadIndice = new TableColumn<>("#");
         colCuadIndice.setCellValueFactory(
             cd -> new ReadOnlyIntegerWrapper(cd.getValue().indice));
-        colCuadIndice.setPrefWidth(45);
-        colCuadIndice.setStyle("-fx-alignment: CENTER-RIGHT;");
+        colCuadIndice.setPrefWidth(38);
+        colCuadIndice.setMinWidth(34);
+        colCuadIndice.setStyle("-fx-alignment: CENTER-RIGHT; -fx-padding: 0 8 0 4;");
+        colCuadIndice.setCellFactory(col -> new TableCell<Cuadruplo, Number>() {
+            { getStyleClass().add("tm-cuad-idx"); }
+            @Override
+            protected void updateItem(Number item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(empty || item == null ? null : String.valueOf(item.intValue()));
+            }
+        });
 
         TableColumn<Cuadruplo, String> colCuadOp = new TableColumn<>("Op");
         colCuadOp.setCellValueFactory(
             cd -> new ReadOnlyStringWrapper(cd.getValue().getOp()));
-        colCuadOp.setPrefWidth(80);
+        colCuadOp.setPrefWidth(76);
+        colCuadOp.setMinWidth(68);
+        colCuadOp.setStyle("-fx-padding: 0 4 0 6;");
+        colCuadOp.setCellFactory(col -> new TableCell<Cuadruplo, String>() {
+            private String claseActual = null;
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                String nuevaClase = null;
+                if (empty || item == null) {
+                    setText(null);
+                } else {
+                    setText(item);
+                    nuevaClase = switch (item) {
+                        case "JF", "JT", "GOTO" -> "tm-cuad-op-ctrl";
+                        case "LABEL" -> "tm-cuad-op-lbl";
+                        case "=" -> "tm-cuad-op-asig";
+                        case "+", "-", "*", "/", ">", "<", ">=", "<=", "==", "!=",
+                             "AND", "OR", "NOT", "NEG" -> "tm-cuad-op-arit";
+                        default -> "tm-cuad-op-fn";
+                    };
+                }
+                if (!Objects.equals(claseActual, nuevaClase)) {
+                    if (claseActual != null) getStyleClass().remove(claseActual);
+                    if (nuevaClase != null) getStyleClass().add(nuevaClase);
+                    claseActual = nuevaClase;
+                }
+            }
+        });
 
         TableColumn<Cuadruplo, String> colCuadArg1 = new TableColumn<>("Arg1");
         colCuadArg1.setCellValueFactory(
             cd -> new ReadOnlyStringWrapper(cd.getValue().getArg1()));
-        colCuadArg1.setPrefWidth(90);
+        colCuadArg1.setPrefWidth(82);
         colCuadArg1.setCellFactory(col -> celdaTextoOpcional());
 
         TableColumn<Cuadruplo, String> colCuadArg2 = new TableColumn<>("Arg2");
         colCuadArg2.setCellValueFactory(
             cd -> new ReadOnlyStringWrapper(cd.getValue().getArg2()));
-        colCuadArg2.setPrefWidth(90);
+        colCuadArg2.setPrefWidth(78);
         colCuadArg2.setCellFactory(col -> celdaTextoOpcional());
 
         TableColumn<Cuadruplo, String> colCuadResultado = new TableColumn<>("Resultado");
         colCuadResultado.setCellValueFactory(
             cd -> new ReadOnlyStringWrapper(cd.getValue().getResultado()));
-        colCuadResultado.setPrefWidth(90);
+        colCuadResultado.setPrefWidth(92);
+        colCuadResultado.setCellFactory(col -> new TableCell<Cuadruplo, String>() {
+            private String claseActual = null;
+            @Override
+            protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                String nuevaClase = null;
+                if (empty || item == null) {
+                    setText(null);
+                } else {
+                    boolean vacio = "—".equals(item) || "-".equals(item);
+                    setText(vacio ? "—" : item);
+                    if (vacio) {
+                        nuevaClase = "tm-cuad-muted";
+                    } else if ("FIN".equals(item) || item.matches("L\\d+")) {
+                        nuevaClase = "tm-cuad-res-lbl";
+                    } else if (item.matches("t\\d+")) {
+                        nuevaClase = "tm-cuad-res-tmp";
+                    } else if ("estado".equals(item)) {
+                        nuevaClase = "tm-cuad-res-est";
+                    }
+                }
+                if (!Objects.equals(claseActual, nuevaClase)) {
+                    if (claseActual != null) getStyleClass().remove(claseActual);
+                    if (nuevaClase != null) getStyleClass().add(nuevaClase);
+                    claseActual = nuevaClase;
+                }
+            }
+        });
 
-        TableColumn<Cuadruplo, Number> colCuadLinea = new TableColumn<>("Línea");
+        TableColumn<Cuadruplo, Number> colCuadLinea = new TableColumn<>("Ln");
         colCuadLinea.setCellValueFactory(
             cd -> new ReadOnlyIntegerWrapper(cd.getValue().linea));
-        colCuadLinea.setPrefWidth(55);
+        colCuadLinea.setPrefWidth(42);
+        colCuadLinea.setMinWidth(38);
         colCuadLinea.setStyle("-fx-alignment: CENTER-RIGHT;");
-        // Las instrucciones sintetizadas (etiquetas, fin de programa) no
-        // pertenecen a ninguna línea del fuente: se muestran como «—» en vez
-        // de un 0 que parece un número de línea real.
         colCuadLinea.setCellFactory(col -> new TableCell<Cuadruplo, Number>() {
             @Override
             protected void updateItem(Number item, boolean empty) {
@@ -853,33 +1013,22 @@ public class AppController {
             }
         });
 
-        tablaCuadruplos.getColumns().setAll(List.of(colCuadIndice, colCuadOp, colCuadArg1,
+        tabla.getColumns().setAll(List.of(colCuadIndice, colCuadOp, colCuadArg1,
             colCuadArg2, colCuadResultado, colCuadLinea));
-        tablaCuadruplos.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS);
-        tablaCuadruplos.setOnMouseClicked(e -> {
+        tabla.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS);
+        tabla.setOnMouseClicked(e -> {
             if (e.getClickCount() == 2) {
-                Cuadruplo sel = tablaCuadruplos.getSelectionModel().getSelectedItem();
+                Cuadruplo sel = tabla.getSelectionModel().getSelectedItem();
                 if (sel != null && sel.linea > 0) irALinea(sel.linea);
             }
         });
-        tablaCuadruplos.setOnKeyPressed(e -> {
+        tabla.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.ENTER) {
-                Cuadruplo sel = tablaCuadruplos.getSelectionModel().getSelectedItem();
+                Cuadruplo sel = tabla.getSelectionModel().getSelectedItem();
                 if (sel != null && sel.linea > 0) irALinea(sel.linea);
             }
         });
-
-        // ─── Una sola columna de pestañas planas para todo el panel derecho ───
-        TabPane pestanas = new TabPane(
-            new Tab("TOKENS", envolver(tokenTable)),
-            new Tab("SÍMBOLOS", envolver(tablaSimbolos)),
-            new Tab("AST", envolver(astContenedor)),
-            new Tab("DERIVACIÓN", envolver(derivacionPanel)),
-            new Tab("CUÁDRUPLOS", envolver(tablaCuadruplos))
-        );
-        pestanas.getStyleClass().add("tm-tab-pane");
-        pestanas.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
-        return pestanas;
+        return tabla;
     }
 
     /** Atenúa en Overlay0 los guiones («—» o «-») de campos vacíos. */
@@ -1617,7 +1766,8 @@ public class AppController {
         if ("NUMERO".equals(tipo)) return "tm-number";
         if ("ESTADO_SISTEMA".equals(tipo)) return "tm-state";
         if (tipo.equals("SI") || tipo.equals("ENTONCES")
-                || tipo.equals("SINO") || tipo.equals("ESTADO")) {
+                || tipo.equals("SINO") || tipo.equals("DEFECTO")
+                || tipo.equals("ESTADO")) {
             return "tm-control";
         }
         if (tipo.equals("MAYOR") || tipo.equals("MENOR")
@@ -1630,7 +1780,8 @@ public class AppController {
         }
         if (tipo.equals("PUNTO_COMA") || tipo.equals("DOS_PUNTOS")
                 || tipo.equals("COMA") || tipo.equals("PAREN_IZQ")
-                || tipo.equals("PAREN_DER")) {
+                || tipo.equals("PAREN_DER") || tipo.equals("LLAVE_IZQ")
+                || tipo.equals("LLAVE_DER")) {
             return "tm-delimiter";
         }
         return "tm-keyword";
@@ -1648,18 +1799,69 @@ public class AppController {
         if (programa == null) {
             cuadruplosData.clear();
             tablaCuadruplos.setPlaceholder(placeholder("Los cuádruplos se generan cuando el código compila"));
+            limpiarOptimizacion("El código optimizado se genera cuando el código compila");
             return;
         }
         try {
             TablaCuadruplos tabla = new GeneradorCuadruplos().generar(programa);
             cuadruplosData.setAll(tabla.cuadruplos());
-            tablaCuadruplos.setPlaceholder(placeholder("Sin cuadruplos"));
+            tablaCuadruplos.setPlaceholder(placeholder("Sin cuádruplos"));
+
+            ResultadoOptimizacion opt = new OptimizadorCuadruplos()
+                .optimizar(tabla, programa.actuadores);
+            optimizadosData.setAll(opt.optimizada.cuadruplos());
+            tablaOptimizados.setPlaceholder(placeholder("Sin cuádruplos"));
+            mostrarResumenOptimizacion(opt);
         } catch (RuntimeException e) {
             // Esto corre en cada debounce: nada de dialogos modales. El aviso
             // va en el placeholder de la tabla, que es donde se mira.
             cuadruplosData.clear();
             tablaCuadruplos.setPlaceholder(placeholder("No se pudieron generar los cuádruplos"));
+            limpiarOptimizacion("No se pudo optimizar el código intermedio");
         }
+    }
+
+    private void limpiarOptimizacion(String mensaje) {
+        optimizadosData.clear();
+        tablaOptimizados.setPlaceholder(placeholder(mensaje));
+        panelResumenOpt.setVisible(false);
+        panelResumenOpt.setManaged(false);
+        chipsTecnicasOpt.getChildren().clear();
+    }
+
+    private void mostrarResumenOptimizacion(ResultadoOptimizacion opt) {
+        if (opt.cuadruplosAntes == 0) {
+            panelResumenOpt.setVisible(false);
+            panelResumenOpt.setManaged(false);
+            return;
+        }
+        lblOptCuadruplos.setText(String.format(
+            "Cuádruplos: %d → %d", opt.cuadruplosAntes, opt.cuadruplosDespues));
+        double pct = opt.porcentajeReduccionCuadruplos();
+        lblOptReduccion.setText(pct > 0.0
+            ? String.format("-%.1f%%", pct)
+            : "0%");
+        lblOptTemporales.setText(String.format(
+            "Temporales: %d → %d", opt.temporalesAntes, opt.temporalesDespues));
+        lblOptSaltos.setText(String.format(
+            "Saltos: %d → %d  ·  Etiquetas: %d → %d",
+            opt.saltosAntes, opt.saltosDespues, opt.etiquetasAntes, opt.etiquetasDespues));
+
+        chipsTecnicasOpt.getChildren().clear();
+        Map<String, Integer> desglose = opt.desgloseTecnicas();
+        if (desglose.isEmpty()) {
+            Label sinCambios = new Label("Sin optimizaciones aplicables");
+            sinCambios.getStyleClass().add("tm-opt-chip-muted");
+            chipsTecnicasOpt.getChildren().add(sinCambios);
+        } else {
+            for (Map.Entry<String, Integer> e : desglose.entrySet()) {
+                Label chip = new Label(e.getKey() + ": " + e.getValue());
+                chip.getStyleClass().add("tm-opt-chip");
+                chipsTecnicasOpt.getChildren().add(chip);
+            }
+        }
+        panelResumenOpt.setVisible(true);
+        panelResumenOpt.setManaged(true);
     }
 
     private static Label placeholder(String texto) {
@@ -1698,6 +1900,18 @@ public class AppController {
                 sensores.getChildren().add(nodoAST(detalle, s.linea()));
             }
             raiz.getChildren().add(sensores);
+        }
+
+        // Actuadores
+        if (!programa.actuadores.isEmpty()) {
+            TreeItem<String> acts = new TreeItem<>(
+                "Actuadores (" + programa.actuadores.size() + ")");
+            acts.setExpanded(true);
+            for (String a : programa.actuadores) {
+                Simbolo s = programa.simbolos.buscar(a);
+                acts.getChildren().add(nodoAST(a, s != null ? s.linea() : 0));
+            }
+            raiz.getChildren().add(acts);
         }
 
         // Reloj de muestreo
@@ -1786,14 +2000,78 @@ public class AppController {
             raiz.getChildren().add(reglas);
         }
 
-        // Estado por defecto (sino)
+        // Bloques estructurados (si { ... } / asignaciones a actuador)
+        List<Sentencia> estructuradas = new ArrayList<>();
+        for (Sentencia s : programa.sentencias) {
+            if (s instanceof SiBloque || s instanceof AsignacionActuador) {
+                estructuradas.add(s);
+            }
+        }
+        if (!estructuradas.isEmpty()) {
+            TreeItem<String> flujo = new TreeItem<>(
+                "Flujo estructurado (" + estructuradas.size() + ")");
+            flujo.setExpanded(true);
+            for (Sentencia s : estructuradas) {
+                flujo.getChildren().add(nodoSentenciaAST(s));
+            }
+            raiz.getChildren().add(flujo);
+        }
+
+        // Estado por defecto (defecto)
         if (programa.estadoPorDefecto != null) {
             raiz.getChildren().add(nodoAST(
-                "Por defecto (sino): " + programa.estadoPorDefecto.toUpperCase(),
+                "Por defecto: " + programa.estadoPorDefecto.toUpperCase(),
                 programa.lineaEstadoPorDefecto));
         }
 
         astTree.setRoot(raiz);
+    }
+
+    private TreeItem<String> nodoSentenciaAST(Sentencia s) {
+        if (s instanceof SiBloque sb) {
+            TreeItem<String> item = nodoAST(
+                "si " + condicionToString(sb.condicion), sb.linea);
+            item.setExpanded(true);
+            TreeItem<String> ent = nodoAST("entonces { ... }", sb.entonces.linea);
+            ent.setExpanded(true);
+            for (Sentencia hija : sb.entonces.sentencias) {
+                ent.getChildren().add(nodoSentenciaAST(hija));
+            }
+            item.getChildren().add(ent);
+            if (sb.sino != null) {
+                if (sb.sino instanceof Bloque b) {
+                    TreeItem<String> sn = nodoAST("sino { ... }", b.linea);
+                    sn.setExpanded(true);
+                    for (Sentencia hija : b.sentencias) {
+                        sn.getChildren().add(nodoSentenciaAST(hija));
+                    }
+                    item.getChildren().add(sn);
+                } else {
+                    TreeItem<String> sn = nodoAST("sino ...", sb.sino.linea());
+                    sn.setExpanded(true);
+                    sn.getChildren().add(nodoSentenciaAST(sb.sino));
+                    item.getChildren().add(sn);
+                }
+            }
+            return item;
+        }
+        if (s instanceof AsignacionEstado ae) {
+            return nodoAST("estado = " + ae.estado.toUpperCase(), ae.linea);
+        }
+        if (s instanceof AsignacionActuador aa) {
+            return nodoAST(aa.actuador + " = " + aa.expresion, aa.linea);
+        }
+        if (s instanceof Calculo c) {
+            return nodoAST(
+                (c.esExpresion()
+                    ? "calcular(" + c.expresion + ") \u2192 " + c.destino
+                    : "calcular " + c.operacion.toUpperCase() + " \u2192 " + c.destino),
+                c.linea);
+        }
+        if (s instanceof Regla r) {
+            return nodoAST("si " + condicionToString(r.condicion) + " \u2192 " + r.estado, r.linea);
+        }
+        return nodoAST(String.valueOf(s), s.linea());
     }
 
     private TreeItem<String> nodoAST(String texto, int linea) {
@@ -2017,6 +2295,7 @@ public class AppController {
         Set<String> nombres = new HashSet<>();
         if (programa == null) return nombres;
         nombres.addAll(programa.sensores);
+        nombres.addAll(programa.actuadores);
         nombres.addAll(programa.umbrales.keySet());
         for (Simbolo s : programa.simbolos.todos()) nombres.add(s.nombre());
         for (Calculo c : programa.calculos) {
@@ -2488,9 +2767,19 @@ public class AppController {
         Token anterior = indice > 0 ? tokens.get(indice - 1) : null;
         Token siguiente = indice + 1 < tokens.size() ? tokens.get(indice + 1) : null;
 
-        if (anterior == null || anterior.tipo == TipoToken.PUNTO_COMA) {
-            return new String[] { "sensor", "umbral", "si", "calcular", "estado",
-                                 "sino", "muestreo" };
+        if (anterior == null || anterior.tipo == TipoToken.PUNTO_COMA
+                || anterior.tipo == TipoToken.LLAVE_IZQ || anterior.tipo == TipoToken.LLAVE_DER) {
+            if (siguiente != null && siguiente.tipo == TipoToken.ASIGNACION) {
+                Token despuesAsig = indice + 2 < tokens.size() ? tokens.get(indice + 2) : null;
+                if (despuesAsig != null && despuesAsig.tipo == TipoToken.ESTADO_SISTEMA) {
+                    return new String[] { "estado", "defecto" };
+                }
+                // `ID = EXPRESION;` es una asignación válida a actuador; no sugerir
+                // palabras reservadas aquí para evitar falsos positivos sobre actuadores.
+                return null;
+            }
+            return new String[] { "sensor", "umbral", "actuador", "si", "calcular",
+                                 "estado", "defecto", "muestreo" };
         }
         // Tras `sensor ID :` o `umbral ID :` (o `=`) se espera un tipo de sensor.
         if ((anterior.tipo == TipoToken.DOS_PUNTOS || anterior.tipo == TipoToken.ASIGNACION)
@@ -2507,7 +2796,9 @@ public class AppController {
             return new String[] { "estado" };
         }
         if (anterior.tipo == TipoToken.ASIGNACION
-                && indice > 1 && tokens.get(indice - 2).tipo == TipoToken.ESTADO) {
+                && indice > 1
+                && (tokens.get(indice - 2).tipo == TipoToken.ESTADO
+                    || tokens.get(indice - 2).tipo == TipoToken.DEFECTO)) {
             return new String[] { "normal", "pico", "caida", "inestable" };
         }
         if (siguiente != null && siguiente.tipo == TipoToken.ESTADO
@@ -2943,13 +3234,16 @@ public class AppController {
 
     private void cargarEjemploPorDefecto() {
         setTextoConRelleno(
-            // Cada sensor declara su tipo: define la unidad, el rango que el
-            // transductor puede medir y su banda de frecuencia.
-            "sensor voltaje     : ELECTRICO;\n"
+            "// Entradas fisicas: cada sensor declara su magnitud.\n"
+            + "sensor voltaje     : ELECTRICO;\n"
             + "sensor temperatura : TERMICO;\n"
             + "\n"
-            + "// El reloj del programa: segundos por muestreo. Define el limite de\n"
-            + "// Nyquist contra el que se validan las frecuencias.\n"
+            + "// Salidas del controlador: se activan desde las reglas.\n"
+            + "actuador ventilador;\n"
+            + "actuador alarma;\n"
+            + "actuador nivel_pwm;\n"
+            + "\n"
+            + "// Reloj de muestreo (segundos por tick) y umbrales de referencia.\n"
             + "muestreo = 0.01;\n"
             + "\n"
             + "umbral voltaje_max : ELECTRICO = 220;\n"
@@ -2960,22 +3254,94 @@ public class AppController {
             + "// Estado inicial de la maquina.\n"
             + "estado = NORMAL;\n"
             + "\n"
-            + "// El calculo escribe en una senal derivada: el canal fisico\n"
-            + "// de voltaje queda intacto. El canal de entrada es el\n"
-            + "// parametro CON= de la operacion, no un argumento suelto.\n"
+            + "// Senales derivadas calculadas en cada tick.\n"
             + "calcular(PROMEDIO(CON=voltaje, VENTANA=10), voltaje_prom);\n"
             + "calcular(MAXIMO(CON=temperatura, VENTANA=20), temp_maximo);\n"
             + "\n"
-            + "// Las reglas se evaluan en orden: gana la primera que se cumpla.\n"
-            + "si voltaje      >= voltaje_max entonces estado = PICO;\n"
-            + "si voltaje      <= voltaje_min entonces estado = CAIDA;\n"
-            + "si temperatura  >  temp_max    entonces estado = INESTABLE;\n"
-            + "si temperatura  <  temp_min    entonces estado = CAIDA;\n"
-            + "si voltaje_prom >= voltaje_max entonces estado = PICO;\n"
+            + "// Logica estructurada con bloques, decisiones anidadas y actuadores.\n"
+            + "si voltaje >= voltaje_max entonces {\n"
+            + "    calcular(voltaje - voltaje_max, exceso);\n"
             + "\n"
-            + "// Si ninguna regla se cumple.\n"
-            + "sino = NORMAL;\n"
+            + "    si temperatura > temp_max y exceso > 10 entonces {\n"
+            + "        estado = INESTABLE;\n"
+            + "        ventilador = 1;\n"
+            + "        alarma = 1;\n"
+            + "        nivel_pwm = exceso * 2;\n"
+            + "    } sino {\n"
+            + "        estado = PICO;\n"
+            + "        ventilador = 1;\n"
+            + "        alarma = 1;\n"
+            + "        nivel_pwm = exceso;\n"
+            + "    }\n"
+            + "} sino si voltaje <= voltaje_min o temperatura < temp_min entonces {\n"
+            + "    estado = CAIDA;\n"
+            + "    ventilador = 0;\n"
+            + "    alarma = 1;\n"
+            + "    nivel_pwm = 0;\n"
+            + "} sino si voltaje_prom >= voltaje_max o temp_maximo > temp_max entonces {\n"
+            + "    estado = INESTABLE;\n"
+            + "    ventilador = 1;\n"
+            + "    alarma = 0;\n"
+            + "    nivel_pwm = 50;\n"
+            + "} sino {\n"
+            + "    estado = NORMAL;\n"
+            + "    ventilador = 0;\n"
+            + "    alarma = 0;\n"
+            + "    nivel_pwm = 0;\n"
+            + "}\n"
         );
+    }
+
+    // =============================================================
+    //  INDENTACIÓN INTELIGENTE DEL EDITOR
+    // =============================================================
+
+    private void manejarEnterIndentado() {
+        int par = editor.getCurrentParagraph();
+        int col = editor.getCaretColumn();
+        String linea = editor.getParagraph(par).getText();
+        int limite = Math.min(col, linea.length());
+        String sangria = sangriaInicial(linea);
+        String antesTrim = linea.substring(0, limite).trim();
+        String despuesTrim = linea.substring(limite).trim();
+
+        if (antesTrim.endsWith("{")) {
+            if (despuesTrim.startsWith("}")) {
+                int inicio = editor.getSelection().getStart();
+                String bloque = "\n" + sangria + "    \n" + sangria;
+                editor.replaceSelection(bloque);
+                editor.moveTo(inicio + 1 + sangria.length() + 4);
+            } else {
+                editor.replaceSelection("\n" + sangria + "    ");
+            }
+        } else {
+            editor.replaceSelection("\n" + sangria);
+        }
+    }
+
+    private void desindentarLineaActual() {
+        int par = editor.getCurrentParagraph();
+        String linea = editor.getParagraph(par).getText();
+        int quitar = 0;
+        if (linea.startsWith("\t")) {
+            quitar = 1;
+        } else {
+            while (quitar < 4 && quitar < linea.length() && linea.charAt(quitar) == ' ') {
+                quitar++;
+            }
+        }
+        if (quitar > 0) {
+            int inicioPar = editor.position(par, 0).toOffset();
+            editor.deleteText(inicioPar, inicioPar + quitar);
+        }
+    }
+
+    private static String sangriaInicial(String linea) {
+        int i = 0;
+        while (i < linea.length() && (linea.charAt(i) == ' ' || linea.charAt(i) == '\t')) {
+            i++;
+        }
+        return linea.substring(0, i);
     }
 
     // =============================================================

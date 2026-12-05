@@ -1,12 +1,12 @@
 // ===========================================================================
-//  UNA ERROR POR REGLA — cobertura completa del analizador semántico
+//  UNA ERROR POR REGLA â€” cobertura completa del analizador semÃ¡ntico
 //  ===========================================================================
 //
-//  Cada sección dispara al menos una de las 23 reglas. Los números de línea
+//  Cada secciÃ³n dispara al menos una de las 23 reglas. Los nÃºmeros de lÃ­nea
 //  no importan: lo que se comprueba es que cada mensaje aparezca.
 //
 //  Todas las reglas se ejecutan siempre, en el mismo orden, sobre el programa
-//  entero. Por eso este archivo no puede aislar cada regla: una construcción
+//  entero. Por eso este archivo no puede aislar cada regla: una construcciÃ³n
 //  puede disparar varias a la vez, y varias reglas comparten el mismo disparador
 //  (por ejemplo, la 3 y la 23 se apoyan en el mismo cruce de magnitudes). Lo que
 //  se verifica abajo es que la cobertura sea completa, no que el recuento sea
@@ -31,7 +31,7 @@ muestreo = 0.01;
 
 
 // ===========================================================================
-//  REGLAS 1 Y 2 — colisión de clases y re-declaración
+//  REGLAS 1 Y 2 â€” colisiÃ³n de clases y re-declaraciÃ³n
 // ===========================================================================
 
 // REGLA 1: 'doble' se declara como sensor y luego como umbral.
@@ -44,7 +44,7 @@ umbral repetido : ELECTRICO = 80;
 
 
 // ===========================================================================
-//  REGLAS 5 Y 6 — el rango tiene que existir y ser útil
+//  REGLAS 5 Y 6 â€” el rango tiene que existir y ser Ãºtil
 // ===========================================================================
 
 // REGLA 5: min >= max. Se busca por nombre, asi que el sensor se llama 'roto'.
@@ -59,15 +59,15 @@ umbral estrecho_max : ELECTRICO = 103;
 
 
 // ===========================================================================
-//  REGLA 7 — el estado no puede estar invertido
+//  REGLA 7 â€” el estado no puede estar invertido
 // ===========================================================================
 
-// PICO para una condición de caída: por encima del maximo va PICO, no CAIDA.
+// PICO para una condiciÃ³n de caÃ­da: por encima del maximo va PICO, no CAIDA.
 si voltaje > voltaje_max entonces estado = CAIDA;
 
 
 // ===========================================================================
-//  REGLA 9 — magnitudes mezcladas dentro de una expresión
+//  REGLA 9 â€” magnitudes mezcladas dentro de una expresiÃ³n
 // ===========================================================================
 
 // REGLA 9: sumar voltios y grados no produce una magnitud con unidad.
@@ -75,41 +75,41 @@ calcular(voltaje + temperatura, mezcla);
 
 
 // ===========================================================================
-//  REGLAS 13, 20 Y 22 — nombres y señales
+//  REGLAS 13, 20 Y 22 â€” nombres y seÃ±ales
 // ===========================================================================
 
-// REGLA 13, vía 1: un nombre que aparece en la CONDICIÓN de una regla y no
-// existe. Ojo: la regla no recorre la expresión de un calcular, solo las
+// REGLA 13, vÃ­a 1: un nombre que aparece en la CONDICIÃ“N de una regla y no
+// existe. Ojo: la regla no recorre la expresiÃ³n de un calcular, solo las
 // condiciones, los destinos y los CON=. Esa es una laguna conocida; por eso la
-// sección siguiente la rodea con un CON= y una regla, que sí se revisan.
+// secciÃ³n siguiente la rodea con un CON= y una regla, que sÃ­ se revisan.
 si inexistente > voltaje_max entonces estado = PICO;
 
-// REGLA 13, vía 2: un CON= que no corresponde a ningún sensor.
+// REGLA 13, vÃ­a 2: un CON= que no corresponde a ningÃºn sensor.
 calcular(PROMEDIO(CON=no_declarado, VENTANA=10), desde_nada);
 
-// LAGUNA DE LA REGLA 13: esto no reporta nada. La expresión se lee, se le saca
-// su tipo, pero nadie mira si sus variables existen. El único síntoma es que
+// LAGUNA DE LA REGLA 13: esto no reporta nada. La expresiÃ³n se lee, se le saca
+// su tipo, pero nadie mira si sus variables existen. El Ãºnico sÃ­ntoma es que
 // el destino 'fantasma' hereda el tipo del voltaje y pasa como si estuviera bien.
 //   calcular(voltaje * fantasma, fantasma_expresion);
 
 // REGLA 20: 'sin_tipo' se usa sin declarar 'sensor sin_tipo : TIPO;'.
 calcular(sin_tipo * 2, sin_declarar);
 
-// REGLA 22: el destino también aparece en su propia expresión.
+// REGLA 22: el destino tambiÃ©n aparece en su propia expresiÃ³n.
 calcular(voltaje * 2, voltaje);
 
 
 // ===========================================================================
-//  REGLAS 3, 4, 14 Y 23 — dirección de la lectura y tipos
+//  REGLAS 3, 4, 14 Y 23 â€” direcciÃ³n de la lectura y tipos
 // ===========================================================================
 
-// REGLA 3: una comparación no puede usar un sensor como umbral fijo.
+// REGLA 3: una comparaciÃ³n no puede usar un sensor como umbral fijo.
 si voltaje > temperatura entonces estado = PICO;
 
-// REGLA 4: un umbral no tiene transductor detrás, no puede alimentar nada.
+// REGLA 4: un umbral no tiene transductor detrÃ¡s, no puede alimentar nada.
 calcular(PROMEDIO(CON=temp_max, VENTANA=5), desde_umbral);
 
-// REGLA 14: comparar una expresión que mezcla dos magnitudes.
+// REGLA 14: comparar una expresiÃ³n que mezcla dos magnitudes.
 si voltaje + temperatura > 100 entonces estado = PICO;
 
 // REGLA 23: voltios contra un umbral en grados.
@@ -117,7 +117,7 @@ si voltaje > temp_max entonces estado = PICO;
 
 
 // ===========================================================================
-//  REGLA 8 — dos reglas que se contradicen
+//  REGLA 8 â€” dos reglas que se contradicen
 // ===========================================================================
 
 // Estas dos se cumplen a la vez para voltaje = 250 pero dicen cosas distintas.
@@ -126,7 +126,7 @@ si voltaje > 100 entonces estado = PICO;
 
 
 // ===========================================================================
-//  REGLAS 10, 11, 15, 16, 17, 18 Y 19 — llamadas y física
+//  REGLAS 10, 11, 15, 16, 17, 18 Y 19 â€” llamadas y fÃ­sica
 // ===========================================================================
 
 // REGLA 10: FRECUENCIA= 0 no es positiva.
@@ -152,7 +152,7 @@ calcular(PROMEDIO(CON=voltaje, VENTANA=2), promedio_corto);
 
 
 // ===========================================================================
-//  REGLA 21 — orden de definición
+//  REGLA 21 â€” orden de definiciÃ³n
 // ===========================================================================
 
 // 'futura' no se calcula hasta despues de la regla que la usa.
@@ -165,14 +165,14 @@ calcular(voltaje + 1, futura);
 // ===========================================================================
 
 estado = NORMAL;
-sino = NORMAL;
+defecto = NORMAL;
 
 
 // ===========================================================================
-//  REFERENCIA — qué dispara cada regla
+//  REFERENCIA â€” quÃ© dispara cada regla
 //  ===========================================================================
 //
-//  Verificable con el fragmento de PowerShell del reporte de esta sesión. Lo
+//  Verificable con el fragmento de PowerShell del reporte de esta sesiÃ³n. Lo
 //  que importa es que cada fila produzca su mensaje, no que el total de errores
 //  sume 23: las reglas se cruzan entre si.
 //
@@ -206,20 +206,20 @@ sino = NORMAL;
 //  TRAMPAS QUE COSTAN ENERGIA
 // ---------------------------------------------------------------------------
 //
-//  · Las reglas 5 y 6 no revisan pares de umbrales sueltos: buscan un sensor
+//  Â· Las reglas 5 y 6 no revisan pares de umbrales sueltos: buscan un sensor
 //    y luego sus _min y _max. Un `umbral roto_min` sin `sensor roto` no se
 //    comprueba nunca.
 //
-//  · La 16 solo recorre las CONDICIONES de las reglas, no los calculos:
+//  Â· La 16 solo recorre las CONDICIONES de las reglas, no los calculos:
 //    `calcular(v / 0, x)` pasa limpio.
 //
-//  · La 13 no recorre la EXPRESION de un calcular, solo las condiciones, los
+//  Â· La 13 no recorre la EXPRESION de un calcular, solo las condiciones, los
 //    destinos y los CON=. `calcular(v * fantasma, d)` no se reporta.
 //
-//  · La 5 y la 6 comparten metodo, y la 17, 18 y 19 tambien. Cada una se
+//  Â· La 5 y la 6 comparten metodo, y la 17, 18 y 19 tambien. Cada una se
 //    dispara por separado, pero el codigo que las ejecuta es el mismo.
 //
-//  · La 3 y la 23 se apoyan en el mismo cruce de magnitudes, y la 9 en la 11.
+//  Â· La 3 y la 23 se apoyan en el mismo cruce de magnitudes, y la 9 en la 11.
 //    Una construccion puede Therefore disparar dos reglas que hablan de lo
 //    mismo con palabras distintas.
 // ===========================================================================

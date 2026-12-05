@@ -1,5 +1,5 @@
 // ============================================================================
-//  CALCULAR — las dos formas de transformar
+//  CALCULAR â€” las dos formas de transformar
 //  Esperado: 0 errores lexicos, 0 sintacticos, 0 semanticos.
 // ============================================================================
 
@@ -33,7 +33,7 @@ calcular((voltaje + corriente) / 2, par_medio);
 calcular((voltaje - voltaje_prom) * 10, voltaje_error);
 calcular(voltaje_x2 + voltaje_desvio, combinado);
 
-// --- 4. Encadenamiento: una señal calculada alimenta a otra -----------------
+// --- 4. Encadenamiento: una seÃ±al calculada alimenta a otra -----------------
 calcular(voltaje_prom * 1.1, voltaje_prom_ajustado);
 
 // --- 5. Reglas que consumen los resultados ----------------------------------
@@ -49,4 +49,4 @@ si par_medio < 100 entonces estado = CAIDA;
 si temp_onda > 18 entonces estado = INESTABLE;
 si voltaje_prom_ajustado > voltaje_max entonces estado = INESTABLE;
 
-sino = NORMAL;
+defecto = NORMAL;

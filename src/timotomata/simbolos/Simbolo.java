@@ -23,7 +23,9 @@ public class Simbolo {
         /** Constante declarada con `umbral x = 220;`. */
         UMBRAL,
         /** Señal derivada: el destino de un `calcular(origen, op, destino)`. */
-        SENAL
+        SENAL,
+        /** Salida/actuador declarado con `actuador ventilador;`. */
+        ACTUADOR
     }
 
     private final String nombre;

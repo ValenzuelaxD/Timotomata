@@ -1,5 +1,5 @@
 // ============================================================================
-//  ESTACION DE BOMBEO — monitor de dos bombas centrifugas gemelas
+//  ESTACION DE BOMBEO â€” monitor de dos bombas centrifugas gemelas
 //
 //  Programa real de una estacion de bombeo: lee 10 canales fisicos, deriva 12
 //  senales, y gobierna una maquina de 4 estados con historeseis.
@@ -233,4 +233,4 @@ si tension_prom > tension_baja
 // tenga. En el primer tick ese estado es el de `estado = NORMAL;`.
 // ============================================================================
 
-sino = NORMAL;
+defecto = NORMAL;

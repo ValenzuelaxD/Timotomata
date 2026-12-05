@@ -7,7 +7,10 @@ import java.util.Locale;
 import java.util.Map;
 
 import timotomata.parser.ast.Abs;
+import timotomata.parser.ast.AsignacionActuador;
+import timotomata.parser.ast.AsignacionEstado;
 import timotomata.parser.ast.Binaria;
+import timotomata.parser.ast.Bloque;
 import timotomata.parser.ast.Calculo;
 import timotomata.parser.ast.Comparacion;
 import timotomata.parser.ast.Condicion;
@@ -21,6 +24,8 @@ import timotomata.parser.ast.Numero;
 import timotomata.parser.ast.Parametro;
 import timotomata.parser.ast.Programa;
 import timotomata.parser.ast.Regla;
+import timotomata.parser.ast.Sentencia;
+import timotomata.parser.ast.SiBloque;
 import timotomata.parser.ast.Variable;
 import timotomata.simbolos.Simbolo;
 
@@ -102,12 +107,25 @@ public final class GeneradorCuadruplos {
             tabla.emitir("=", init.valor(), null, init.destino(), init.linea());
         }
 
-        for (Calculo calculo : programa.calculos) {
-            generarCalculo(calculo);
+        boolean usaEstructurado = false;
+        for (Sentencia s : programa.sentencias) {
+            if (s instanceof SiBloque || s instanceof AsignacionActuador) {
+                usaEstructurado = true;
+                break;
+            }
         }
 
-        for (Regla regla : programa.reglas) {
-            generarRegla(regla);
+        if (usaEstructurado) {
+            for (Sentencia s : programa.sentencias) {
+                generarSentencia(s);
+            }
+        } else {
+            for (Calculo calculo : programa.calculos) {
+                generarCalculo(calculo);
+            }
+            for (Regla regla : programa.reglas) {
+                generarRegla(regla);
+            }
         }
 
         // El estado por defecto solo se alcanza si ninguna regla disparo:
@@ -122,6 +140,73 @@ public final class GeneradorCuadruplos {
         }
 
         return tabla;
+    }
+
+    // =============================================================
+    //  SENTENCIAS ESTRUCTURADAS (BLOQUES, SI ANIDADOS Y ACTUADORES)
+    // =============================================================
+
+    private void generarSentencia(Sentencia s, boolean enBloque) {
+        if (s == null) return;
+        if (s instanceof Calculo c) {
+            generarCalculo(c);
+        } else if (s instanceof Regla r) {
+            if (enBloque) {
+                generarReglaEnBloque(r);
+            } else {
+                generarRegla(r);
+            }
+        } else if (s instanceof AsignacionEstado ae) {
+            tabla.emitir("=", estado(ae.estado), null, ESTADO, ae.linea);
+        } else if (s instanceof AsignacionActuador aa) {
+            String valor = generarExpresion(aa.expresion);
+            tabla.emitir("=", valor, null, aa.actuador, aa.linea);
+        } else if (s instanceof Bloque b) {
+            for (Sentencia hija : b.sentencias) {
+                generarSentencia(hija, true);
+            }
+        } else if (s instanceof SiBloque sb) {
+            generarSiBloque(sb);
+        }
+    }
+
+    private void generarSentencia(Sentencia s) {
+        generarSentencia(s, false);
+    }
+
+    /** Regla corta `si cond entonces estado = X [sino estado = Y];` dentro de un bloque. */
+    private void generarReglaEnBloque(Regla regla) {
+        String condicion = generarCondicion(regla.condicion);
+        String etiquetaFalsa = tabla.nuevaEtiqueta();
+        tabla.emitir("JF", condicion, null, etiquetaFalsa, regla.linea);
+        tabla.emitir("=", estado(regla.estado), null, ESTADO, regla.linea);
+        if (regla.tieneRamaSino()) {
+            String etiquetaFin = tabla.nuevaEtiqueta();
+            tabla.emitir("GOTO", null, null, etiquetaFin, regla.linea);
+            tabla.emitir("LABEL", null, null, etiquetaFalsa, regla.linea);
+            tabla.emitir("=", estado(regla.estadoSino), null, ESTADO, regla.linea);
+            tabla.emitir("LABEL", null, null, etiquetaFin, regla.linea);
+        } else {
+            tabla.emitir("LABEL", null, null, etiquetaFalsa, regla.linea);
+        }
+    }
+
+    private void generarSiBloque(SiBloque sb) {
+        String condicion = generarCondicion(sb.condicion);
+        String etiquetaFalsa = tabla.nuevaEtiqueta();
+
+        tabla.emitir("JF", condicion, null, etiquetaFalsa, sb.linea);
+        generarSentencia(sb.entonces, true);
+
+        if (sb.sino != null) {
+            String etiquetaFinSi = tabla.nuevaEtiqueta();
+            tabla.emitir("GOTO", null, null, etiquetaFinSi, sb.linea);
+            tabla.emitir("LABEL", null, null, etiquetaFalsa, sb.linea);
+            generarSentencia(sb.sino, true);
+            tabla.emitir("LABEL", null, null, etiquetaFinSi, sb.linea);
+        } else {
+            tabla.emitir("LABEL", null, null, etiquetaFalsa, sb.linea);
+        }
     }
 
     // =============================================================

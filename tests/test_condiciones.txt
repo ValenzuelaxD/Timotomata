@@ -1,5 +1,5 @@
 // ============================================================================
-//  CONDICIONES — conectores, negacion, lectura de estado y rama sino
+//  CONDICIONES â€” conectores, negacion, lectura de estado y rama sino
 //  Esperado: 0 errores lexicos, 0 sintacticos, 0 semanticos.
 // ============================================================================
 
@@ -45,4 +45,4 @@ si (voltaje + corriente) / 2 > 200 y voltaje - voltaje_max > 0 entonces estado =
 si voltaje / 2 > 100 y voltaje - 200 > 0 entonces estado = INESTABLE;
 
 // --- 8. Global: si ninguna regla se cumple -----------------------------------
-sino = NORMAL;
+defecto = NORMAL;

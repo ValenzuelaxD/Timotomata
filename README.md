@@ -4,10 +4,10 @@ Lenguaje de programación para simulación de sensores con análisis léxico bas
 
 ## ✨ Características
 
-- **Editor** con tema oscuro Catppuccin Mocha
-- **Validación en tiempo real** (léxica y sintáctica)
-- **Simulación interactiva** de sensores y umbrales
-- **Visualización de tokens**, árbol AST y errores
+- **Editor** con tema oscuro Catppuccin Mocha e indentación inteligente (`Enter`, `}`, `Tab` / `Shift+Tab`)
+- **Validación en tiempo real** (léxica, sintáctica y semántica)
+- **Generación de código intermedio** (cuádruplos) y **optimización de código** con métricas antes vs. después
+- **Visualización completa** de tokens, tabla de símbolos, AST, derivación, cuádruplos y código optimizado
 
 ---
 
@@ -94,7 +94,17 @@ si voltaje_x2 > voltaje_max * 2 y medio < 150 entonces estado = INESTABLE;
 si no voltaje_prom > voltaje_max y estado == INESTABLE entonces estado = PICO;
 si voltaje_desvio > desvio_max entonces estado = INESTABLE sino estado = PICO;
 
-sino = NORMAL;
+// También se admiten bloques estructurados `{ ... }`, `sino si` y salidas (`actuador`):
+actuador ventilador;
+si voltaje > voltaje_max entonces {
+    calcular(voltaje - voltaje_max, exceso);
+    ventilador = 1;
+    estado = PICO;
+} sino {
+    ventilador = 0;
+}
+
+defecto = NORMAL;
 ```
 
 ### Palabras reservadas
@@ -103,10 +113,12 @@ sino = NORMAL;
 |---------|-----|
 | `sensor` | Declara un sensor con su tipo |
 | `umbral` | Declara un umbral con su tipo y valor |
+| `actuador` | Declara un actuador / salida del controlador |
 | `muestreo` | Declara la duración de un tick, en segundos |
-| `si` / `entonces` | Condicional |
-| `estado` | Estado inicial de la máquina |
-| `sino` | Estado cuando ninguna regla se cumple |
+| `si` / `entonces` | Condicional (forma corta o bloque `{ ... }`) |
+| `sino` | Rama alternativa de un `si` (`sino { ... }`, `sino si ...`, `sino estado = ...`) |
+| `defecto` | Estado global cuando ninguna regla plana se cumple (`defecto = NORMAL;`) |
+| `estado` | Estado inicial y registro de estado de la máquina |
 | `y` / `o` / `no` | Conectores lógicos dentro de una condición |
 | `calcular` | Cálculo sobre un sensor, con operación nombrada o expresión |
 | `normal` / `pico` / `caida` / `inestable` | Estados del sistema |
@@ -162,20 +174,31 @@ Timotomata/
 │   │       ├── Negacion.java
 │   │       └── Abs.java
 │   ├── semantic/                 ← Analizador semántico
-│   │   ├── AnalizadorSemantico.java  ← Las 23 reglas de verificación
+│   │   ├── AnalizadorSemantico.java  ← Reglas de verificación (incluye bloques y actuadores)
+│   │   ├── Intervalos.java       ← Análisis de solapamiento de reglas
 │   │   └── TipoSensor.java       ← Ficha técnica de cada tipo de sensor
+│   ├── intermedio/               ← Generación de código intermedio (cuádruplos)
+│   │   ├── Cuadruplo.java
+│   │   ├── TablaCuadruplos.java
+│   │   └── GeneradorCuadruplos.java
+│   ├── optimizacion/             ← Optimización de código intermedio
+│   │   ├── OptimizadorCuadruplos.java
+│   │   └── ResultadoOptimizacion.java
 │   ├── simbolos/                 ← Tabla de símbolos y flujo de datos
 │   │   ├── Simbolo.java          ← Símbolo con sus atributos y orígenes
 │   │   └── TablaSimbolos.java    ← Registro único de declaraciones
 │   ├── tools/                    ← Utilidades sin interfaz
-│   │   └── CompiladorCLI.java    ← Corre las 3 fases y devuelve texto plano
+│   │   ├── CompiladorCLI.java    ← Corre todas las fases y vuelca tablas/cuádruplos
+│   │   └── VerificadorOptimizacion.java ← Valida equivalencia semántica antes vs. después
 │   └── ui/                       ← Interfaz gráfica (JavaFX)
 │       ├── MainApp.java
 │       ├── AppController.java
 │       └── estilos.css
 ├── docs/                         ← Documentación técnica
-│   ├── analisis_lexico_sintactico.md  ← AFD, gramática, FIRST/FOLLOW, tabla LL(1)
-│   └── analisis_semantico.md         ← Las 23 reglas y el grafo de flujo de datos
+│   ├── TABLA_TOKENS.md               ← Catálogo de los 52 tokens
+│   ├── analisis_lexico_sintactico.md ← AFD, gramática, FIRST/FOLLOW, tabla LL(1)
+│   ├── analisis_semantico.md         ← Reglas semánticas y grafo de flujo de datos
+│   └── optimizacion_codigo.md        ← Pasadas de optimización, métricas y verificación
 ├── tests/                        ← Archivos de prueba
 ├── compile_and_run_gui.bat       ← Compila y abre la interfaz
 ├── compile_and_run_cli.bat       ← Compila y analiza sin interfaz
@@ -186,19 +209,24 @@ Timotomata/
 
 ## 📚 Documentación técnica
 
-**[`docs/analisis_lexico_sintactico.md`](docs/analisis_lexico_sintactico.md)**
-- Diagrama del **AFD del analizador léxico** (13 estados, 19 clases de caracteres)
-- **Gramática BNF** completa (21 no terminales, 65 producciones, 48 tokens)
+**[docs/analisis_lexico_sintactico.md](docs/analisis_lexico_sintactico.md)**
+- Diagrama del **AFD del analizador léxico** (13 estados, 21 clases de caracteres)
+- **Gramática BNF** completa (**27 no terminales, 79 producciones, 52 tokens**, 0 conflictos LL(1))
 - **Tabla de parsing LL(1)** con conjuntos FIRST y FOLLOW
-- Las dos formas de transformar en `calcular`: operación nombrada o expresión
+- Bloques `{ ... }`, `si / sino si / sino`, actuadores y las dos formas de `calcular`
 
-**[`docs/analisis_semantico.md`](docs/analisis_semantico.md)**
-- Las **23 reglas** de verificación (1 a 23), agrupadas por lo que hacen
+**[docs/analisis_semantico.md](docs/analisis_semantico.md)**
+- Las **24 reglas** de verificación (incluyendo bloques estructurados y actuadores)
 - **Fichas técnicas** de los seis tipos de sensor y para qué sirve cada campo
 - **Grafo de flujo de datos**: qué señal depende de cuál
 - **Código muerto**: qué reglas se contradicen entre sí (regla 8)
 - **Memoria** que cada cálculo necesita (buffer, fase, nada)
 - Análisis de reglas por **intervalos**: dónde se solapan dos reglas
+
+**[docs/optimizacion_codigo.md](docs/optimizacion_codigo.md)**
+- Motor de punto fijo sobre cuádruplos (propagación y plegado de constantes, simplificación algebraica, reducción de fuerza, CSE, propagación de copias, 7 patrones de mirilla y eliminación de código muerto)
+- Protección de salidas vivas (`estado`, `muestreo`, `actuador`)
+- Métricas comparativas antes vs. después y verificación automatizada con `VerificadorOptimizacion`
 
 Las tres tablas de la segunda parte del documento léxico/sintáctico se
 regeneran con `java timotomata.parser.DumpTablas tablas.md`.

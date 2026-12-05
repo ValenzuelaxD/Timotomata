@@ -12,6 +12,8 @@ import java.util.Set;
 import timotomata.intermedio.Cuadruplo;
 import timotomata.intermedio.GeneradorCuadruplos;
 import timotomata.intermedio.TablaCuadruplos;
+import timotomata.optimizacion.OptimizadorCuadruplos;
+import timotomata.optimizacion.ResultadoOptimizacion;
 import timotomata.lexer.Lexer;
 import timotomata.lexer.TipoToken;
 import timotomata.lexer.Token;
@@ -173,6 +175,21 @@ public final class CompiladorCLI {
             System.out.printf("  -- codigo intermedio (%d cuadruplos) --%n",
                 cuadruplos.size());
             for (Cuadruplo q : cuadruplos.cuadruplos()) {
+                System.out.println("     " + q);
+            }
+
+            ResultadoOptimizacion opt = new OptimizadorCuadruplos()
+                .optimizar(cuadruplos, programa.actuadores);
+            System.out.printf(
+                "  -- codigo optimizado (%d -> %d cuadruplos, -%.1f%% | temporales %d -> %d | saltos %d -> %d) --%n",
+                opt.cuadruplosAntes, opt.cuadruplosDespues,
+                opt.porcentajeReduccionCuadruplos(),
+                opt.temporalesAntes, opt.temporalesDespues,
+                opt.saltosAntes, opt.saltosDespues);
+            if (!opt.desgloseTecnicas().isEmpty()) {
+                System.out.println("     tecnicas: " + opt.desgloseTecnicas());
+            }
+            for (Cuadruplo q : opt.optimizada.cuadruplos()) {
                 System.out.println("     " + q);
             }
         }

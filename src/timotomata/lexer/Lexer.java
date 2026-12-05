@@ -18,8 +18,8 @@ public class Lexer {
         MAS = 5,    MENOS = 6,   POR = 7,      DIV = 8,
         IGUAL = 9,  MAYOR_ = 10, MENOR_ = 11,   EXCL = 12,
         PUNTOCOMA = 13, PIZQ = 14, PDER = 15, COMA_ = 16, OTRO = 17,
-        DOSPUNTOS = 18;
-    public static final int NUM_CLASES = 19;
+        DOSPUNTOS = 18, LIZQ = 19, LDER = 20;
+    public static final int NUM_CLASES = 21;
 
     //  2. ESTADOS DEL AFD 
     public static final int
@@ -71,6 +71,8 @@ public class Lexer {
         TABLA_TRANS[Q0][PDER]     = Q0;      // token directo
         TABLA_TRANS[Q0][COMA_]    = Q0;      // token directo
         TABLA_TRANS[Q0][DOSPUNTOS]= Q0;      // token directo
+        TABLA_TRANS[Q0][LIZQ]     = Q0;      // token directo
+        TABLA_TRANS[Q0][LDER]     = Q0;      // token directo
         
 
         //  Transiciones desde Q_ID 
@@ -176,6 +178,8 @@ public class Lexer {
             case ';' -> PUNTOCOMA;
             case '(' -> PIZQ;
             case ')' -> PDER;
+            case '{' -> LIZQ;
+            case '}' -> LDER;
             case ',' -> COMA_;
             case ':' -> DOSPUNTOS;
             default -> OTRO;
@@ -326,6 +330,8 @@ public class Lexer {
                 case "si"         -> agregar(TipoToken.SI, lexema, linea, columna);
                 case "entonces"   -> agregar(TipoToken.ENTONCES, lexema, linea, columna);
                 case "sino"       -> agregar(TipoToken.SINO, lexema, linea, columna);
+                case "defecto"    -> agregar(TipoToken.DEFECTO, lexema, linea, columna);
+                case "actuador"   -> agregar(TipoToken.ACTUADOR, lexema, linea, columna);
                 case "y"          -> agregar(TipoToken.Y, lexema, linea, columna);
                 case "o"          -> agregar(TipoToken.O, lexema, linea, columna);
                 case "no"         -> agregar(TipoToken.NO, lexema, linea, columna);
@@ -366,6 +372,8 @@ public class Lexer {
             case PUNTOCOMA -> agregar(TipoToken.PUNTO_COMA, lexema, linea, columna);
             case PIZQ -> agregar(TipoToken.PAREN_IZQ, lexema, linea, columna);
             case PDER -> agregar(TipoToken.PAREN_DER, lexema, linea, columna);
+            case LIZQ -> agregar(TipoToken.LLAVE_IZQ, lexema, linea, columna);
+            case LDER -> agregar(TipoToken.LLAVE_DER, lexema, linea, columna);
             case COMA_ -> agregar(TipoToken.COMA, lexema, linea, columna);
             case DOSPUNTOS -> agregar(TipoToken.DOS_PUNTOS, lexema, linea, columna);
             case ESP, NL -> {}  // espacios y saltos de línea se ignoran

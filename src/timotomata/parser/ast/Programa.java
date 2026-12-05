@@ -50,6 +50,16 @@ public class Programa {
     public List<Regla> reglas = new ArrayList<>();
     public List<Calculo> calculos = new ArrayList<>();
 
+    // ─── Actuadores y sentencias estructuradas ───
+    /** Salidas/actuadores declarados con {@code actuador nombre;}. */
+    public List<String> actuadores = new ArrayList<>();
+
+    /**
+     * Sentencias ejecutables de nivel raíz en orden de fuente: {@link Calculo},
+     * {@link Regla}, {@link SiBloque} y {@link AsignacionActuador}.
+     */
+    public List<Sentencia> sentencias = new ArrayList<>();
+
     // ─── Información nueva ───
     /** Canales con su tipo declarado y línea. */
     public List<Sensor> sensoresDeclarados = new ArrayList<>();

@@ -29,7 +29,7 @@ import java.util.Set;
  * <p>El destino es obligatorio en las dos: {@code calcular} siempre escribe en
  * algún sitio, y ese sitio queda declarado por la propia sentencia.
  */
-public class Calculo {
+public class Calculo implements Sentencia {
 
     /**
      * Nombre de la señal donde se escribe el resultado. Siempre informado: es
@@ -46,6 +46,11 @@ public class Calculo {
     public List<Parametro> parametros = new ArrayList<>();
 
     public int linea = 0;
+
+    @Override
+    public int linea() {
+        return linea;
+    }
 
     public Calculo() { }
 

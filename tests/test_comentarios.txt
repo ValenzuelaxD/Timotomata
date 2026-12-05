@@ -11,4 +11,4 @@ umbral max : ELECTRICO = 150;
 // Comentario al final
 si voltaje >= max entonces estado = NORMAL;
 // Esto tambien es comentario
-sino = NORMAL;
+defecto = NORMAL;

@@ -1,43 +1,43 @@
 // ===========================================================================
-//  TIMOTOMATA — EJEMPLO COMPLETO DEL LENGUAJE
+//  TIMOTOMATA â€” EJEMPLO COMPLETO DEL LENGUAJE
 //  ===========================================================================
 //
 //  Un solo archivo que ejercita todas las construcciones que el compilador
-//  acepta hoy. Compilado con el estado actual del proyecto: 0 errores léxicos,
-//  0 sintácticos, 0 semánticos.
+//  acepta hoy. Compilado con el estado actual del proyecto: 0 errores lÃ©xicos,
+//  0 sintÃ¡cticos, 0 semÃ¡nticos.
 //
-//  ── Qué cubre ────────────────────────────────────────────────────────────
+//  â”€â”€ QuÃ© cubre â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 //
-//    · declaración de sensores y umbrales CON TIPO
-//    · umbrales con valores positivos y negativos
-//    · el reloj del programa (muestreo) y el estado inicial
-//    · calcular() con expresión aritmética: + - * / abs() y paréntesis
-//    · las 3 operaciones con memoria: PROMEDIO MAXIMO SUMA
-//    · los 3 generadores: SENO COSENO CUADRADA
-//    · los 7 operadores relacionales: > < == >= <= != <>
-//    · los 3 conectores lógicos: y o no
-//    · la rama sino de una regla, y el sino global
-//    · los 4 estados: NORMAL PICO CAIDA INESTABLE
-//    · comentarios de línea (//) y de bloque (/* */)
+//    Â· declaraciÃ³n de sensores y umbrales CON TIPO
+//    Â· umbrales con valores positivos y negativos
+//    Â· el reloj del programa (muestreo) y el estado inicial
+//    Â· calcular() con expresiÃ³n aritmÃ©tica: + - * / abs() y parÃ©ntesis
+//    Â· las 3 operaciones con memoria: PROMEDIO MAXIMO SUMA
+//    Â· los 3 generadores: SENO COSENO CUADRADA
+//    Â· los 7 operadores relacionales: > < == >= <= != <>
+//    Â· los 3 conectores lÃ³gicos: y o no
+//    Â· la rama sino de una regla, y el sino global
+//    Â· los 4 estados: NORMAL PICO CAIDA INESTABLE
+//    Â· comentarios de lÃ­nea (//) y de bloque (/* */)
 //
-//  ── Los dos tipos de sensor ──────────────────────────────────────────────
+//  â”€â”€ Los dos tipos de sensor â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 //
 //    tipo        unidad   rango        muestreo   banda    PROMEDIO min.
 //    ELECTRICO   V        0 .. 250     100 Hz     50 Hz    5 muestras
 //    TERMICO     grados  -40 .. 125      0.1 Hz    0.05 Hz  20 muestras
 //
-//  Los tres números de la derecha no son decorativos: son las cotas contra las
-//  que el analizador semántico juzga el programa.
+//  Los tres nÃºmeros de la derecha no son decorativos: son las cotas contra las
+//  que el analizador semÃ¡ntico juzga el programa.
 //
-//    · rango        — todo umbral fuera de él no existe para ese transductor
+//    Â· rango        â€” todo umbral fuera de Ã©l no existe para ese transductor
 //                     (regla 17), y la amplitud de un generador no puede
 //                     exceder el span de los umbrales (regla 10)
-//    · banda        — todo FRECUENCIA= por encima es inobservable (regla 18)
-//    · PROMEDIO min — toda VENTANA= por debajo es físicamente imposible (19)
+//    Â· banda        â€” todo FRECUENCIA= por encima es inobservable (regla 18)
+//    Â· PROMEDIO min â€” toda VENTANA= por debajo es fÃ­sicamente imposible (19)
 //
-//  ── Precedencia ──────────────────────────────────────────────────────────
+//  â”€â”€ Precedencia â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 //
-//  Las reglas se evalúan en el orden del fuente y GANA LA PRIMERA QUE SE
+//  Las reglas se evalÃºan en el orden del fuente y GANA LA PRIMERA QUE SE
 //  CUMPLA. Por eso el orden de escritura del bloque 7 es parte del programa, no
 //  un detalle de formato: dos regiones disjuntas pueden llevar al mismo estado,
 //  pero dos que se solapan con estados distintos son una regla contradictoria
@@ -46,7 +46,7 @@
 // ===========================================================================
 
 
-// ─── 1. SENSORES ───────────────────────────────────────────────────────────
+// â”€â”€â”€ 1. SENSORES â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Cada sensor declara su tipo. Eso fija la unidad, el rango que el transductor
 // puede medir y su banda: no se deduce del nombre.
 
@@ -55,10 +55,13 @@ sensor corriente            : ELECTRICO;
 sensor temperatura          : TERMICO;
 sensor temperatura_ambiente : TERMICO;
 
+actuador ventilador_principal;
+actuador alarma_general;
 
-// ─── 2. UMBRALES ──────────────────────────────────────────────────────────
-// Un umbral es un límite fijo: no hay transductor detrás, así que no puede
-// actuar como canal de lectura ni como CON= de una operación (regla 4).
+
+// â”€â”€â”€ 2. UMBRALES â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Un umbral es un lÃ­mite fijo: no hay transductor detrÃ¡s, asÃ­ que no puede
+// actuar como canal de lectura ni como CON= de una operaciÃ³n (regla 4).
 
 umbral voltaje_max         : ELECTRICO  = 230;
 umbral voltaje_min         : ELECTRICO  = 190;
@@ -76,47 +79,47 @@ umbral ambiente_max        : TERMICO   = 35;
 umbral ambiente_min        : TERMICO   = 5;
 
 
-// ─── 3. EL RELOJ Y EL ESTADO INICIAL ───────────────────────────────────────
-// muestreo es la duración de un tick, en segundos. Define la Nyquist del
-// programa: con 0.001 s el programa muestrea a 1000 Hz, así que su mitad —el
-// techo de cualquier FRECUENCIA=— queda en 500 Hz.
+// â”€â”€â”€ 3. EL RELOJ Y EL ESTADO INICIAL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// muestreo es la duraciÃ³n de un tick, en segundos. Define la Nyquist del
+// programa: con 0.001 s el programa muestrea a 1000 Hz, asÃ­ que su mitad â€”el
+// techo de cualquier FRECUENCIA=â€” queda en 500 Hz.
 
 muestreo = 0.001;
 
 estado = NORMAL;
 
 
-// ─── 4. CALCULAR CON EXPRESIÓN ─────────────────────────────────────────────
-// El canal físico queda intacto: cada resultado va a una señal nueva. El canal
-// de entrada es el parámetro CON= de la operación, no un argumento suelto.
+// â”€â”€â”€ 4. CALCULAR CON EXPRESIÃ“N â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// El canal fÃ­sico queda intacto: cada resultado va a una seÃ±al nueva. El canal
+// de entrada es el parÃ¡metro CON= de la operaciÃ³n, no un argumento suelto.
 //
 // Solo se suman magnitudes del mismo tipo: voltaje + corriente produce voltios,
-// pero voltaje + temperatura produciría un número sin unidad (regla 9).
+// pero voltaje + temperatura producirÃ­a un nÃºmero sin unidad (regla 9).
 
-/* Aritmética sobre magnitud eléctrica. */
+/* AritmÃ©tica sobre magnitud elÃ©ctrica. */
 calcular(voltaje + corriente, carga_total);
 calcular(voltaje - voltaje_max, desvio_voltaje);
 calcular(voltaje * 2, voltaje_doble);
 calcular(voltaje / voltaje_min, voltaje_relativo);
 
-/* Los paréntesis cambian el orden de evaluación. */
+/* Los parÃ©ntesis cambian el orden de evaluaciÃ³n. */
 calcular((corriente + voltaje_min) / 2, media_carga);
 
-/* abs(): el valor absoluto, para comparar desvíos sin importar el signo. */
+/* abs(): el valor absoluto, para comparar desvÃ­os sin importar el signo. */
 calcular(abs(corriente - corriente_min), corriente_minima_abs);
 calcular(abs(voltaje - voltaje_max), desvio_absoluto);
 calcular(abs(temperatura - temp_fondo), desvio_termico);
 
-// Constante a la derecha de la comparación: un ELECTRICO no baja de 0 V, así
-// que dividir por su rango completo es físicamente válido.
+// Constante a la derecha de la comparaciÃ³n: un ELECTRICO no baja de 0 V, asÃ­
+// que dividir por su rango completo es fÃ­sicamente vÃ¡lido.
 calcular(corriente / voltaje_max, corriente_relativa);
 
 
-// ─── 5. OPERACIONES CON MEMORIA ────────────────────────────────────────────
-// Estas necesitan una ventana de muestras. VENTANA= tiene un mínimo físico por
+// â”€â”€â”€ 5. OPERACIONES CON MEMORIA â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Estas necesitan una ventana de muestras. VENTANA= tiene un mÃ­nimo fÃ­sico por
 // tipo: un TERMICO necesita 20, un ELECTRICO solo 5.
 //
-// El mínimo se comprueba contra el transductor, no contra el reloj del
+// El mÃ­nimo se comprueba contra el transductor, no contra el reloj del
 // programa: un TERMICO tarda segundos en responder, y promediar 5 muestras
 // tomadas cada milisegundo no promedia nada.
 
@@ -131,9 +134,9 @@ calcular(SUMA(CON=voltaje, CON=corriente), suma_electricos);
 calcular(SUMA(CON=temperatura, CON=temperatura_ambiente), suma_termicos);
 
 
-// ─── 6. GENERADORES ────────────────────────────────────────────────────────
+// â”€â”€â”€ 6. GENERADORES â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Un generador produce su valor a partir del reloj, no de una lectura. Por eso
-// su CON= NO se lee: declara qué magnitud representa la onda, para poder
+// su CON= NO se lee: declara quÃ© magnitud representa la onda, para poder
 // verificar la FRECUENCIA contra la banda del transductor y la Nyquist.
 //
 //   FRECUENCIA= sobre ELECTRICO -> techo min(50, 500)   = 50 Hz
@@ -151,10 +154,10 @@ calcular(CUADRADA(CON=voltaje, AMPLITUD=8, FRECUENCIA=25),   onda_cuadrada);
 calcular(SENO   (CON=temperatura, AMPLITUD=5, FRECUENCIA=0.05), deriva_termica);
 
 
-// ─── 7. REGLAS ─────────────────────────────────────────────────────────────
+// â”€â”€â”€ 7. REGLAS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-/* --- ELECTRICO: PICO por encima del máximo, CAIDA por debajo del mínimo.
-       Los dos umbrales (230 y 190) no se cruzan, así que las regiones son
+/* --- ELECTRICO: PICO por encima del mÃ¡ximo, CAIDA por debajo del mÃ­nimo.
+       Los dos umbrales (230 y 190) no se cruzan, asÃ­ que las regiones son
        disjuntas y no hay regla contradictoria. */
 si voltaje > voltaje_max entonces estado = PICO;
 si voltaje < voltaje_min entonces estado = CAIDA;
@@ -165,7 +168,7 @@ si voltaje > voltaje_min y corriente > corriente_max entonces estado = INESTABLE
 /* --- El conector `o` basta con una de las dos. */
 si voltaje < voltaje_min o voltaje > voltaje_max entonces estado = PICO;
 
-/* --- TERMICO: por encima degrada, por debajo es caída. */
+/* --- TERMICO: por encima degrada, por debajo es caÃ­da. */
 si temperatura > temperatura_max entonces estado = INESTABLE;
 si temperatura < temperatura_min entonces estado = CAIDA;
 
@@ -175,16 +178,16 @@ si desvio_voltaje == desvio_absoluto entonces estado = PICO;
 si temp_prom != ambiente_maximo entonces estado = INESTABLE;
 
 /* --- El conector `no`: se lee como no(temp_prom > ambiente_max) y
-       ambiente_max > 30. El `no` solo alcanza a la primera comparación; el
+       ambiente_max > 30. El `no` solo alcanza a la primera comparaciÃ³n; el
        `y` separa la segunda. */
 si no temp_prom > ambiente_max y ambiente_max > 30 entonces estado = PICO;
 
-/* --- Una rama `sino` explícita. Donde no se cumple la condición no queda el
+/* --- Una rama `sino` explÃ­cita. Donde no se cumple la condiciÃ³n no queda el
        estado como estaba: queda el de la rama. */
 si corriente > corriente_max entonces estado = INESTABLE sino estado = NORMAL;
 
 /* --- Lectura del estado actual: `estado` y las constantes de estado valen
-       como factor, así que se puede preguntar por el estado ya alcanzado. */
+       como factor, asÃ­ que se puede preguntar por el estado ya alcanzado. */
 si estado == CAIDA y voltaje > voltaje_max entonces estado = PICO;
 
 /* --- Agregados de las ventanas. */
@@ -192,14 +195,14 @@ si voltaje_prom > voltaje_max entonces estado = PICO;
 si corriente_maximo > corriente_max entonces estado = INESTABLE;
 si ambiente_maximo > ambiente_max entonces estado = INESTABLE;
 
-/* --- Sobre las ondas: si la señal derivada sale del rango del sensor que
-       representa, el generador no está describiendo la magnitud real. */
+/* --- Sobre las ondas: si la seÃ±al derivada sale del rango del sensor que
+       representa, el generador no estÃ¡ describiendo la magnitud real. */
 si onda_seno > voltaje_max entonces estado = INESTABLE;
 si onda_coseno > corriente_max entonces estado = INESTABLE;
 si onda_cuadrada > voltaje_max entonces estado = INESTABLE;
 si deriva_termica > temperatura_max entonces estado = INESTABLE;
 
-/* --- Últimas reglas: los agregados y las comparaciones de signo. */
+/* --- Ãšltimas reglas: los agregados y las comparaciones de signo. */
 si carga_total > voltaje_max entonces estado = INESTABLE;
 si suma_electricos > voltaje_max entonces estado = INESTABLE;
 si suma_termicos > temperatura_max entonces estado = INESTABLE;
@@ -209,41 +212,56 @@ si media_carga > voltaje_max entonces estado = INESTABLE;
 si desvio_termico > temperatura_max entonces estado = INESTABLE;
 
 /* Constante negativa a la derecha: el mismo VALOR_UMBRAL con signo menos que
-   admite `umbral temp_fondo = -15`. Un desvío negativo significa que el sensor
-   quedó por debajo de su referencia. */
+   admite `umbral temp_fondo = -15`. Un desvÃ­o negativo significa que el sensor
+   quedÃ³ por debajo de su referencia. */
 si desvio_termico < 0 entonces estado = CAIDA;
 
 si corriente_relativa > 1 entonces estado = INESTABLE;
 
-/* Esta compara contra cero con el operador `<>`, que solo se usa aquí. */
+/* Esta compara contra cero con el operador `<>`, que solo se usa aquÃ­. */
 si corriente_minima_abs <> 0 entonces estado = PICO;
 
+/* Bloque estructurado con actuadores y anidamiento. */
+si voltaje > voltaje_max entonces {
+    calcular(voltaje - voltaje_max, exceso_bloque);
+    si temperatura > temperatura_max y exceso_bloque > 5 entonces {
+        ventilador_principal = 1;
+        alarma_general = 1;
+    } sino {
+        ventilador_principal = 1;
+        alarma_general = 0;
+    }
+} sino {
+    ventilador_principal = 0;
+    alarma_general = 0;
+}
 
-// ─── 8. SINO GLOBAL ────────────────────────────────────────────────────────
-// Cuando ninguna regla se cumple, el estado se queda en este valor. Sin él, el
-// estado observable quedaría indefinido en la banda normal de operación.
 
-sino = NORMAL;
+// â”€â”€â”€ 8. SINO GLOBAL â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// Cuando ninguna regla se cumple, el estado se queda en este valor. Sin Ã©l, el
+// estado observable quedarÃ­a indefinido en la banda normal de operaciÃ³n.
+
+defecto = NORMAL;
 
 
 // ===========================================================================
-//  QUÉ DEBERÍA DECIR EL COMPILADOR
+//  QUÃ‰ DEBERÃA DECIR EL COMPILADOR
 //  ===========================================================================
 //
-//  errores 0 — el programa es correcto.
+//  errores 0 â€” el programa es correcto.
 //
 //  El analizador solo reporta defectos. Lo que este programa deja
-//  deliberadamente fuera —la banda normal de operación, entre el mínimo y el
-//  máximo de cada sensor— no se reporta: el sistema se comporta como se le
-//  pide y no dispara nada, y eso no es un error del código.
+//  deliberadamente fuera â€”la banda normal de operaciÃ³n, entre el mÃ­nimo y el
+//  mÃ¡ximo de cada sensorâ€” no se reporta: el sistema se comporta como se le
+//  pide y no dispara nada, y eso no es un error del cÃ³digo.
 //
-//  Que NO debería aparecer, y conviene comprobar que no aparece:
-//    · errores de tipo, unidad o rango
-//    · reglas contradictorias
-//    · una suma o expresión que mezcle voltios con grados
-//    · generadores por encima de la banda del transductor o de la Nyquist
-//    · ventanas por debajo del mínimo físico del tipo
-//    · amplitudes que excedan el span del sensor
-//    · uso de una señal antes de calcularla
-//    · división por una constante cero
+//  Que NO deberÃ­a aparecer, y conviene comprobar que no aparece:
+//    Â· errores de tipo, unidad o rango
+//    Â· reglas contradictorias
+//    Â· una suma o expresiÃ³n que mezcle voltios con grados
+//    Â· generadores por encima de la banda del transductor o de la Nyquist
+//    Â· ventanas por debajo del mÃ­nimo fÃ­sico del tipo
+//    Â· amplitudes que excedan el span del sensor
+//    Â· uso de una seÃ±al antes de calcularla
+//    Â· divisiÃ³n por una constante cero
 // ===========================================================================

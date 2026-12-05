@@ -6,4 +6,4 @@ muestreo = 0.01;
 si temperatura > temp_max entonces estado = PICO;
 si temperatura < temp_min entonces estado = CAIDA;
 si presion > 50 entonces estado = INESTABLE;
-sino = NORMAL;
+defecto = NORMAL;

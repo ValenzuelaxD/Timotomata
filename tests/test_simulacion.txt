@@ -23,4 +23,4 @@ si presion > presion_max entonces estado = NORMAL;
 calcular(PROMEDIO(CON=voltaje, VENTANA=10), voltaje_prom);
 si abs(voltaje_prom) > 50 entonces estado = NORMAL;
 
-sino = NORMAL;
+defecto = NORMAL;

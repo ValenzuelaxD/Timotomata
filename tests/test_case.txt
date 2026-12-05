@@ -16,4 +16,4 @@ sensor valor : MECANICO;
 sensor Valor : MECANICO;
 Si valor > 5 entonces estado = normal;
 Si Valor > 10 entonces estado = pico;
-SINO = NORMAL;
+defecto = NORMAL;

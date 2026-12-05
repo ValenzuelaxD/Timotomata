@@ -1,4 +1,4 @@
-// PROGRAMA VÁLIDO: 0 errores de cualquier fase.
+// PROGRAMA VÃLIDO: 0 errores de cualquier fase.
 sensor voltaje     : ELECTRICO;
 sensor corriente   : ELECTRICO;
 sensor temperatura : TERMICO;
@@ -30,4 +30,4 @@ si temp_prom < temp_min entonces estado = CAIDA;
 si total > 300 entonces estado = INESTABLE;
 
 // Si ninguna regla se cumple
-sino = NORMAL;
+defecto = NORMAL;
