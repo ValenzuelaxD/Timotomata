@@ -899,7 +899,6 @@ public class AppController {
 
         areaCodigoObjeto = new TextArea();
         areaCodigoObjeto.setEditable(false);
-        areaCodigoObjeto.setPromptText("El código objeto (ensamblador x86 32-bit para SASM) se genera únicamente al pulsar «Generar Objeto» con un archivo guardado y sin errores.");
         areaCodigoObjeto.getStyleClass().add("tm-objeto-area");
         VBox contenedorObjeto = new VBox(barraObjeto, areaCodigoObjeto);
         VBox.setVgrow(areaCodigoObjeto, Priority.ALWAYS);
@@ -1840,8 +1839,10 @@ public class AppController {
             cuadruplosData.setAll(tabla.cuadruplos());
             tablaCuadruplos.setPlaceholder(placeholder("Sin cuádruplos"));
 
+            List<String> nombresUsuario = programa.simbolos.todos().stream()
+                .map(Simbolo::nombre).toList();
             ResultadoOptimizacion opt = new OptimizadorCuadruplos()
-                .optimizar(tabla, programa.actuadores);
+                .optimizar(tabla, programa.actuadores, nombresUsuario);
             ultimaOptimizacion = opt;
             ultimoCodigoValido = true;
             optimizadosData.setAll(opt.optimizada.cuadruplos());
@@ -1943,6 +1944,15 @@ public class AppController {
         aviso.setContentText(mensaje);
         estilizarDialogo(aviso);
         aviso.showAndWait();
+    }
+
+    private void limpiarCodigoObjeto() {
+        if (areaCodigoObjeto != null) {
+            areaCodigoObjeto.clear();
+        }
+        if (lblRutaObjeto != null) {
+            lblRutaObjeto.setText("Guarda el archivo y pulsa «Generar Objeto» (F7) para crear el .asm de código objeto.");
+        }
     }
 
     private void limpiarOptimizacion(String mensaje) {
@@ -3179,6 +3189,7 @@ public class AppController {
 
     private void nuevoArchivo() {
         if (!confirmarDescartar()) return;
+        limpiarCodigoObjeto();
         setTextoConRelleno("");
         archivoActual = null;
         actualizarEtiquetaArchivo();
@@ -3204,7 +3215,11 @@ public class AppController {
             }
             String contenido = String.join("\n",
                 Files.readAllLines(file.toPath(), StandardCharsets.UTF_8));
+            if (contenido.startsWith("\uFEFF")) {
+                contenido = contenido.substring(1);
+            }
             archivoActual = file.getAbsolutePath();
+            limpiarCodigoObjeto();
             setTextoConRelleno(contenido);
         } catch (IOException ex) {
             mostrarError("No se pudo abrir el archivo: " + ex.getMessage());

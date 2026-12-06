@@ -1,9 +1,11 @@
 package timotomata.objeto;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import timotomata.intermedio.Cuadruplo;
@@ -46,10 +48,33 @@ public final class GeneradorCodigoObjeto {
         "NORMAL", "PICO", "CAIDA", "INESTABLE"
     );
 
+    private static final Set<String> RESERVADAS_NASM = Set.of(
+        "eax", "ebx", "ecx", "edx", "esi", "edi", "esp", "ebp",
+        "ax", "bx", "cx", "dx", "si", "di", "sp", "bp",
+        "al", "ah", "bl", "bh", "cl", "ch", "dl", "dh",
+        "cs", "ds", "es", "fs", "gs", "ss",
+        "st0", "st1", "st2", "st3", "st4", "st5", "st6", "st7",
+        "mm0", "mm1", "mm2", "mm3", "mm4", "mm5", "mm6", "mm7",
+        "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+        "db", "dw", "dd", "dq", "dt", "equ", "resb", "resw", "resd", "resq", "rest",
+        "times", "section", "segment", "global", "extern", "byte", "word", "dword", "qword",
+        "ptr", "short", "near", "far", "rel", "abs", "wrt", "seg", "strict",
+        "struc", "endstruc", "macro", "endmacro", "org", "bits", "use16", "use32", "default",
+        "mov", "movzx", "movsx", "lea", "xchg", "add", "sub", "mul", "imul", "div", "idiv",
+        "inc", "dec", "neg", "and", "or", "xor", "not", "shl", "shr", "sal", "sar", "cmp", "test",
+        "jmp", "je", "jne", "jg", "jge", "jl", "jle", "setg", "setl", "setge", "setle", "sete", "setne",
+        "call", "ret", "push", "pop", "nop", "in", "out", "int", "hlt", "loop", "cdq",
+        "cmain", "fin", "tabla_seno"
+    );
+
     // Colores Win32 para cada onda: Cyan, Verde, Rojo claro, Magenta, Amarillo
     private static final int[] COLORES_ONDA = { 0x0B, 0x0A, 0x0C, 0x0D, 0x0E };
 
     private int contadorAbs = 0;
+    private int contadorDiv = 0;
+    private int contadorFlush = 0;
+    private final Map<String, String> mapaSimbolos = new HashMap<>();
+    private final Set<String> simbolosAsmUsados = new LinkedHashSet<>();
 
     private record OndaInfo(String destino, String tipoOp, int tipoId,
                             int amplitud, String freqTexto, int ciclos) {}
@@ -59,6 +84,12 @@ public final class GeneradorCodigoObjeto {
      */
     public String generar(Programa programa, TablaCuadruplos optimizada, String nombreArchivo) {
         contadorAbs = 0;
+        contadorDiv = 0;
+        contadorFlush = 0;
+        mapaSimbolos.clear();
+        simbolosAsmUsados.clear();
+        simbolosAsmUsados.add("estado");
+        simbolosAsmUsados.add("muestreo");
         StringBuilder sb = new StringBuilder();
 
         Set<String> rutinasUsadas = new LinkedHashSet<>();
@@ -136,8 +167,8 @@ public final class GeneradorCodigoObjeto {
             sb.append("\n    ; Sensores (canales de entrada)\n");
             for (Sensor s : programa.sensoresDeclarados) {
                 if (declaradosEnData.add(s.nombre())) {
-                    sb.append(String.format("    %-20s dd 0    ; SENSOR %s%n",
-                        s.nombre(),
+                    sb.append(String.format("    %-20s dd 0    ; SENSOR %s\n",
+                        asmSym(s.nombre()),
                         s.tipo() != null ? s.tipo().etiqueta() : "?"));
                 }
             }
@@ -147,7 +178,7 @@ public final class GeneradorCodigoObjeto {
             sb.append("\n    ; Actuadores (salidas del controlador)\n");
             for (String act : programa.actuadores) {
                 if (declaradosEnData.add(act)) {
-                    sb.append(String.format("    %-20s dd 0    ; ACTUADOR%n", act));
+                    sb.append(String.format("    %-20s dd 0    ; ACTUADOR\n", asmSym(act)));
                 }
             }
         }
@@ -163,45 +194,31 @@ public final class GeneradorCodigoObjeto {
                     }
                     if (declaradosEnData.add(sym.nombre())) {
                         senalesActivas.add(sym.nombre());
-                        sb.append(String.format("    %-20s dd 0    ; SENAL %s%n",
-                            sym.nombre(), sym.nombreTipo()));
+                        sb.append(String.format("    %-20s dd 0    ; SENAL %s\n",
+                            asmSym(sym.nombre()), sym.nombreTipo()));
                     }
-                }
-            }
-
-            boolean headerMem = false;
-            for (Calculo c : programa.calculos) {
-                if (!seUsaEnTabla(c.destino, optimizada)) continue;
-                Calculo.Memoria mem = c.memoria();
-                if (mem != null && mem.historico()) {
-                    if (!headerMem) {
-                        sb.append("\n    ; Buffers circulares y fases de operaciones de senal\n");
-                        headerMem = true;
-                    }
-                    sb.append(String.format("    %-20s times %d dd 0    ; buffer de %s%n",
-                        c.destino + "_buf", mem.muestras, c.destino));
-                } else if (mem != null && mem.fase) {
-                    if (!headerMem) {
-                        sb.append("\n    ; Buffers circulares y fases de operaciones de senal\n");
-                        headerMem = true;
-                    }
-                    sb.append(String.format("    %-20s dd 0             ; acumulador de fase de %s%n",
-                        c.destino + "_fase", c.destino));
                 }
             }
         }
 
-        // Temporales activos en la tabla optimizada
+        // Temporales y cualquier símbolo referenciado en la tabla optimizada aún no declarado
         Set<String> temporales = new LinkedHashSet<>();
         for (Cuadruplo q : optimizada.cuadruplos()) {
             if (q.resultado != null && !esControl(q.op) && !declaradosEnData.contains(q.resultado)) {
                 temporales.add(q.resultado);
             }
+            if (esIdentificadorVariable(q.arg1) && !declaradosEnData.contains(q.arg1)) {
+                temporales.add(q.arg1);
+            }
+            if (esIdentificadorVariable(q.arg2) && !declaradosEnData.contains(q.arg2)) {
+                temporales.add(q.arg2);
+            }
         }
         if (!temporales.isEmpty()) {
             sb.append("\n    ; Temporales de trabajo\n");
             for (String t : temporales) {
-                sb.append(String.format("    %-20s dd 0%n", t));
+                declaradosEnData.add(t);
+                sb.append(String.format("    %-20s dd 0\n", asmSym(t)));
             }
         }
 
@@ -212,10 +229,15 @@ public final class GeneradorCodigoObjeto {
         sb.append("\nsection .text\n");
         sb.append("    global CMAIN\n\n");
         sb.append("CMAIN:\n");
+        sb.append("    PUSH EBX\n\n");
 
         // 1. Abrir consola dedicada interactiva
         sb.append("    ; 1. Abrir consola interactiva dedicada\n");
-        sb.append("    CALL rt_con_abrir\n\n");
+        sb.append("    CALL rt_con_abrir\n");
+        sb.append("    CMP dword [con_out_fp], 0\n");
+        sb.append("    JE _CMAIN_ERR_CON\n");
+        sb.append("    CMP dword [con_in_fp], 0\n");
+        sb.append("    JE _CMAIN_ERR_CON\n\n");
 
         // 2. Lectura interactiva de sensores (solo si existen)
         if (tieneSensores) {
@@ -236,8 +258,25 @@ public final class GeneradorCodigoObjeto {
 
         // 5. Pausa antes de cerrar consola
         sb.append("\n    ; 5. Esperar ENTER y cerrar consola\n");
-        sb.append("    CALL rt_con_cerrar\n\n");
+        sb.append("    CALL rt_con_cerrar\n");
+        sb.append("    JMP _CMAIN_FIN\n\n");
 
+        sb.append("_CMAIN_ERR_CON:\n");
+        sb.append("    CMP dword [con_out_fp], 0\n");
+        sb.append("    JE _CMAIN_ERR_IN\n");
+        sb.append("    PUSH dword [con_out_fp]\n");
+        sb.append("    CALL fclose\n");
+        sb.append("    ADD ESP, 4\n");
+        sb.append("_CMAIN_ERR_IN:\n");
+        sb.append("    CMP dword [con_in_fp], 0\n");
+        sb.append("    JE _CMAIN_ERR_FREE\n");
+        sb.append("    PUSH dword [con_in_fp]\n");
+        sb.append("    CALL fclose\n");
+        sb.append("    ADD ESP, 4\n");
+        sb.append("_CMAIN_ERR_FREE:\n");
+        sb.append("    CALL FreeConsole@0\n");
+        sb.append("_CMAIN_FIN:\n");
+        sb.append("    POP EBX\n");
         sb.append("    XOR EAX, EAX\n");
         sb.append("    RET\n");
 
@@ -283,7 +322,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("    con_est_pico   db \"PICO\", 10, 0\n");
         sb.append("    con_est_caida  db \"CAIDA\", 10, 0\n");
         sb.append("    con_est_ines   db \"INESTABLE\", 10, 0\n");
-        sb.append("    con_tbl_sep    db \"+--------------------------+-------------+--------------+ \", 10, 0\n");
+        sb.append("    con_tbl_sep    db \"+--------------------------+-------------+--------------+\", 10, 0\n");
         sb.append("    con_tbl_hdr    db \"| Variable                 | Tipo        |        Valor |\", 10, 0\n");
         sb.append("    con_tbl_row    db \"| %-24s | %-11s | %12d |\", 10, 0\n");
         sb.append("    con_tipo_act   db \"ACTUADOR\", 0\n");
@@ -298,18 +337,18 @@ public final class GeneradorCodigoObjeto {
             for (Sensor s : programa.sensoresDeclarados) {
                 String pad = " ".repeat(Math.max(0, maxLen - s.nombre().length()));
                 String tipo = s.tipo() != null ? s.tipo().etiqueta() : "";
-                sb.append("    con_p_").append(s.nombre())
-                  .append(" db \"  ").append(s.nombre()).append(pad)
+                sb.append("    con_p_").append(asmSym(s.nombre()))
+                  .append(" db \"  ").append(escaparComillas(s.nombre())).append(pad)
                   .append(" [").append(tipo).append("] : \", 0\n");
             }
         }
 
         if (programa != null) {
             for (String act : programa.actuadores) {
-                sb.append("    con_n_act_").append(act).append(" db \"").append(act).append("\", 0\n");
+                sb.append("    con_n_act_").append(asmSym(act)).append(" db \"").append(escaparComillas(act)).append("\", 0\n");
             }
             for (String sen : senalesActivas) {
-                sb.append("    con_n_sen_").append(sen).append(" db \"").append(sen).append("\", 0\n");
+                sb.append("    con_n_sen_").append(asmSym(sen)).append(" db \"").append(escaparComillas(sen)).append("\", 0\n");
             }
         }
 
@@ -400,6 +439,8 @@ public final class GeneradorCodigoObjeto {
         sb.append("    CALL fopen\n");
         sb.append("    ADD ESP, 8\n");
         sb.append("    MOV [con_in_fp], EAX\n");
+        sb.append("    CMP dword [con_out_fp], 0\n");
+        sb.append("    JE _CON_ABRIR_FIN\n");
         sb.append("    PUSH COL_CYAN\n");
         sb.append("    CALL rt_color\n");
         sb.append("    ADD ESP, 4\n");
@@ -410,6 +451,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("    PUSH COL_DEF\n");
         sb.append("    CALL rt_color\n");
         sb.append("    ADD ESP, 4\n");
+        sb.append("_CON_ABRIR_FIN:\n");
         sb.append("    POP EBP\n");
         sb.append("    RET\n\n");
 
@@ -426,10 +468,13 @@ public final class GeneradorCodigoObjeto {
             sb.append("    CALL fprintf\n");
             sb.append("    ADD ESP, 8\n");
             for (Sensor s : programa.sensoresDeclarados) {
+                String sym = asmSym(s.nombre());
+                String lblLoop = "_FLUSH_LN_" + (++contadorFlush);
+                String lblOk = "_FLUSH_OK_" + contadorFlush;
                 sb.append("    PUSH COL_DEF\n");
                 sb.append("    CALL rt_color\n");
                 sb.append("    ADD ESP, 4\n");
-                sb.append("    PUSH con_p_").append(s.nombre()).append("\n");
+                sb.append("    PUSH con_p_").append(sym).append("\n");
                 sb.append("    PUSH dword [con_out_fp]\n");
                 sb.append("    CALL fprintf\n");
                 sb.append("    ADD ESP, 8\n");
@@ -439,22 +484,22 @@ public final class GeneradorCodigoObjeto {
                 sb.append("    PUSH dword [con_out_fp]\n");
                 sb.append("    CALL fflush\n");
                 sb.append("    ADD ESP, 4\n");
-                sb.append("    PUSH ").append(s.nombre()).append("\n");
+                sb.append("    PUSH ").append(sym).append("\n");
                 sb.append("    PUSH con_fmt_d\n");
                 sb.append("    PUSH dword [con_in_fp]\n");
                 sb.append("    CALL fscanf\n");
                 sb.append("    ADD ESP, 12\n");
+                // Limpiar el resto de la línea después de cada lectura para evitar desincronizar sensores
+                sb.append(lblLoop).append(":\n");
+                sb.append("    PUSH dword [con_in_fp]\n");
+                sb.append("    CALL fgetc\n");
+                sb.append("    ADD ESP, 4\n");
+                sb.append("    CMP EAX, 10\n");
+                sb.append("    JE ").append(lblOk).append("\n");
+                sb.append("    CMP EAX, -1\n");
+                sb.append("    JNE ").append(lblLoop).append("\n");
+                sb.append(lblOk).append(":\n");
             }
-            // Limpiar salto de línea pendiente del último fscanf
-            sb.append("_FLUSH_LN:\n");
-            sb.append("    PUSH dword [con_in_fp]\n");
-            sb.append("    CALL fgetc\n");
-            sb.append("    ADD ESP, 4\n");
-            sb.append("    CMP EAX, 10\n");
-            sb.append("    JE _FLUSH_OK\n");
-            sb.append("    CMP EAX, -1\n");
-            sb.append("    JNE _FLUSH_LN\n");
-            sb.append("_FLUSH_OK:\n");
             sb.append("    PUSH COL_DEF\n");
             sb.append("    CALL rt_color\n");
             sb.append("    ADD ESP, 4\n");
@@ -544,9 +589,10 @@ public final class GeneradorCodigoObjeto {
                 sb.append("    CALL rt_color\n");
                 sb.append("    ADD ESP, 4\n");
                 for (String act : programa.actuadores) {
-                    sb.append("    PUSH dword [").append(act).append("]\n");
+                    String sym = asmSym(act);
+                    sb.append("    PUSH dword [").append(sym).append("]\n");
                     sb.append("    PUSH con_tipo_act\n");
-                    sb.append("    PUSH con_n_act_").append(act).append("\n");
+                    sb.append("    PUSH con_n_act_").append(sym).append("\n");
                     sb.append("    PUSH con_tbl_row\n");
                     sb.append("    PUSH dword [con_out_fp]\n");
                     sb.append("    CALL fprintf\n");
@@ -558,9 +604,10 @@ public final class GeneradorCodigoObjeto {
                 sb.append("    CALL rt_color\n");
                 sb.append("    ADD ESP, 4\n");
                 for (String sen : senalesActivas) {
-                    sb.append("    PUSH dword [").append(sen).append("]\n");
+                    String sym = asmSym(sen);
+                    sb.append("    PUSH dword [").append(sym).append("]\n");
                     sb.append("    PUSH con_tipo_sen\n");
-                    sb.append("    PUSH con_n_sen_").append(sen).append("\n");
+                    sb.append("    PUSH con_n_sen_").append(sym).append("\n");
                     sb.append("    PUSH con_tbl_row\n");
                     sb.append("    PUSH dword [con_out_fp]\n");
                     sb.append("    CALL fprintf\n");
@@ -617,7 +664,7 @@ public final class GeneradorCodigoObjeto {
     private List<OndaInfo> recolectarOndas(Programa programa, TablaCuadruplos optimizada) {
         List<OndaInfo> ondas = new ArrayList<>();
         if (programa == null) return ondas;
-        for (Calculo c : programa.calculos) {
+        for (Calculo c : programa.todosLosCalculos()) {
             if (!c.esOperacion() || c.operacion == null) continue;
             String op = c.operacion.toUpperCase(Locale.ROOT);
             int tipoId = switch (op) {
@@ -686,13 +733,13 @@ public final class GeneradorCodigoObjeto {
             int idx = 0;
             if (programa != null) {
                 for (Sensor s : programa.sensoresDeclarados) {
-                    emitirLlamadaBarraAscii(sb, s.nombre(), idx++, "COL_AZUL", 250);
+                    emitirLlamadaBarraAscii(sb, asmSym(s.nombre()), idx++, "COL_AZUL", 250);
                 }
                 for (String sen : senalesActivas) {
-                    emitirLlamadaBarraAscii(sb, sen, idx++, "COL_MAG", 250);
+                    emitirLlamadaBarraAscii(sb, asmSym(sen), idx++, "COL_MAG", 250);
                 }
                 for (String act : programa.actuadores) {
-                    emitirLlamadaBarraAscii(sb, act, idx++, "COL_VERDE", 100);
+                    emitirLlamadaBarraAscii(sb, asmSym(act), idx++, "COL_VERDE", 100);
                 }
             }
         }
@@ -917,24 +964,28 @@ public final class GeneradorCodigoObjeto {
         sb.append("    PUSH EBX\n");
         sb.append("    PUSH EDI\n\n");
 
-        // llenos = clamp(|valor| * 40 / escalaMax, 0, 40)
+        // llenos = clamp(|valor| * 40 / escalaMax, 0, 40) sin overflow en IMUL
+        sb.append("    MOV EBX, [EBP+20]\n");
+        sb.append("    CMP EBX, 0\n");
+        sb.append("    JG _BA_ESC_OK\n");
+        sb.append("    MOV EBX, 100\n");
+        sb.append("_BA_ESC_OK:\n");
         sb.append("    MOV EAX, [EBP+8]\n");
         sb.append("    CMP EAX, 0\n");
         sb.append("    JGE _BA_POS\n");
         sb.append("    NEG EAX\n");
+        sb.append("    JNO _BA_POS\n");
+        sb.append("    MOV EAX, 40          ; INT_MIN -> barra llena\n");
+        sb.append("    JMP _BA_OK\n");
         sb.append("_BA_POS:\n");
+        sb.append("    CMP EAX, EBX\n");
+        sb.append("    JL _BA_CALC\n");
+        sb.append("    MOV EAX, 40          ; |valor| >= escalaMax -> evita overflow en IMUL\n");
+        sb.append("    JMP _BA_OK\n");
+        sb.append("_BA_CALC:\n");
         sb.append("    IMUL EAX, 40\n");
         sb.append("    CDQ\n");
-        sb.append("    MOV EBX, [EBP+20]\n");
-        sb.append("    CMP EBX, 0\n");
-        sb.append("    JG _BA_DIV\n");
-        sb.append("    MOV EBX, 100\n");
-        sb.append("_BA_DIV:\n");
         sb.append("    IDIV EBX\n");
-        sb.append("    CMP EAX, 40\n");
-        sb.append("    JLE _BA_MIN\n");
-        sb.append("    MOV EAX, 40\n");
-        sb.append("_BA_MIN:\n");
         sb.append("    CMP EAX, 0\n");
         sb.append("    JNE _BA_OK\n");
         sb.append("    CMP dword [EBP+8], 0\n");
@@ -1008,39 +1059,33 @@ public final class GeneradorCodigoObjeto {
 
         switch (op) {
             case "=" -> {
-                if ("muestreo".equals(q.resultado) && esDecimal(q.arg1)) {
+                if ("muestreo".equals(q.resultado) && esNumero(q.arg1)) {
                     long ms = Math.max(1L, Math.round(Double.parseDouble(q.arg1) * 1000.0));
                     sb.append("    MOV EAX, ").append(ms)
-                      .append("    ; ").append(q.arg1).append(" s\n");
+                      .append("    ; ").append(q.arg1).append(" s (en ms)\n");
                 } else {
                     sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
                 }
-                sb.append("    MOV [").append(q.resultado).append("], EAX\n");
+                sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
             case "+", "SUMA" -> {
                 sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
                 sb.append("    MOV EBX, ").append(operando(q.arg2)).append("\n");
                 sb.append("    ADD EAX, EBX\n");
-                sb.append("    MOV [").append(q.resultado).append("], EAX\n");
+                sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
             case "-" -> {
                 sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
                 sb.append("    MOV EBX, ").append(operando(q.arg2)).append("\n");
                 sb.append("    SUB EAX, EBX\n");
-                sb.append("    MOV [").append(q.resultado).append("], EAX\n");
+                sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
             case "*" -> emitirMultiplicacion(sb, q);
-            case "/" -> {
-                sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
-                sb.append("    CDQ\n");
-                sb.append("    MOV EBX, ").append(operando(q.arg2)).append("\n");
-                sb.append("    IDIV EBX\n");
-                sb.append("    MOV [").append(q.resultado).append("], EAX\n");
-            }
+            case "/" -> emitirDivision(sb, q);
             case "NEG" -> {
                 sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
                 sb.append("    NEG EAX\n");
-                sb.append("    MOV [").append(q.resultado).append("], EAX\n");
+                sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
             case "ABS" -> {
                 String lbl = "_ABS_OK_" + (++contadorAbs);
@@ -1049,7 +1094,7 @@ public final class GeneradorCodigoObjeto {
                 sb.append("    JGE ").append(lbl).append("\n");
                 sb.append("    NEG EAX\n");
                 sb.append(lbl).append(":\n");
-                sb.append("    MOV [").append(q.resultado).append("], EAX\n");
+                sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
             case ">", "<", ">=", "<=", "==", "!=" -> {
                 String setOp = switch (op) {
@@ -1065,22 +1110,22 @@ public final class GeneradorCodigoObjeto {
                 sb.append("    CMP EAX, EBX\n");
                 sb.append("    ").append(setOp).append(" AL\n");
                 sb.append("    MOVZX EAX, AL\n");
-                sb.append("    MOV [").append(q.resultado).append("], EAX\n");
+                sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
             case "AND" -> {
                 sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
                 sb.append("    AND EAX, ").append(operando(q.arg2)).append("\n");
-                sb.append("    MOV [").append(q.resultado).append("], EAX\n");
+                sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
             case "OR" -> {
                 sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
                 sb.append("    OR EAX, ").append(operando(q.arg2)).append("\n");
-                sb.append("    MOV [").append(q.resultado).append("], EAX\n");
+                sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
             case "NOT" -> {
                 sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
                 sb.append("    XOR EAX, 1\n");
-                sb.append("    MOV [").append(q.resultado).append("], EAX\n");
+                sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
             case "GOTO" -> sb.append("    JMP ").append(q.resultado).append("\n");
             case "JT" -> {
@@ -1098,37 +1143,91 @@ public final class GeneradorCodigoObjeto {
                 sb.append("    PUSH ").append(operandoPila(q.arg1)).append("\n");
                 sb.append("    CALL rt_").append(op.toLowerCase(Locale.ROOT)).append("\n");
                 sb.append("    ADD ESP, 8\n");
-                sb.append("    MOV [").append(q.resultado).append("], EAX\n");
+                sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
             default -> sb.append("    NOP ; operacion no mapeada: ").append(op).append("\n");
         }
     }
 
     private void emitirMultiplicacion(StringBuilder sb, Cuadruplo q) {
+        String dst = asmSym(q.resultado);
+        // Soportar factor decimal tanto en arg2 como en arg1 (la multiplicación es conmutativa)
+        String factorDecimal = null;
+        String otroOperando = null;
         if (esDecimal(q.arg2)) {
-            double f = Double.parseDouble(q.arg2);
+            factorDecimal = q.arg2;
+            otroOperando = q.arg1;
+        } else if (esDecimal(q.arg1)) {
+            factorDecimal = q.arg1;
+            otroOperando = q.arg2;
+        }
+
+        if (factorDecimal != null) {
+            double f = Double.parseDouble(factorDecimal);
             if (f == 0.5 || f == 0.25 || f == 0.125) {
                 long div = Math.round(1.0 / f);
-                sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
+                sb.append("    MOV EAX, ").append(operando(otroOperando)).append("\n");
                 sb.append("    CDQ\n");
                 sb.append("    MOV EBX, ").append(div).append("\n");
                 sb.append("    IDIV EBX\n");
-                sb.append("    MOV [").append(q.resultado).append("], EAX\n");
+                sb.append("    MOV [").append(dst).append("], EAX\n");
                 return;
             }
-            long num = Math.round(f * 100.0);
-            sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
-            sb.append("    IMUL EAX, ").append(num).append("    ; * ").append(q.arg2).append(" (escala x100)\n");
+            long escala = escalaDecimal(f);
+            long num = Math.round(f * escala);
+            sb.append("    MOV EAX, ").append(operando(otroOperando)).append("\n");
+            sb.append("    IMUL EAX, ").append(num).append("    ; * ").append(factorDecimal)
+              .append(" (escala x").append(escala).append(")\n");
             sb.append("    CDQ\n");
-            sb.append("    MOV EBX, 100\n");
+            sb.append("    MOV EBX, ").append(escala).append("\n");
             sb.append("    IDIV EBX\n");
-            sb.append("    MOV [").append(q.resultado).append("], EAX\n");
+            sb.append("    MOV [").append(dst).append("], EAX\n");
             return;
         }
         sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
         sb.append("    MOV EBX, ").append(operando(q.arg2)).append("\n");
         sb.append("    IMUL EAX, EBX\n");
-        sb.append("    MOV [").append(q.resultado).append("], EAX\n");
+        sb.append("    MOV [").append(dst).append("], EAX\n");
+    }
+
+    private void emitirDivision(StringBuilder sb, Cuadruplo q) {
+        String dst = asmSym(q.resultado);
+        String lblOk = "_DIV_OK_" + (++contadorDiv);
+        String lblFin = "_DIV_FIN_" + contadorDiv;
+
+        if (esDecimal(q.arg2)) {
+            double d = Double.parseDouble(q.arg2);
+            long escala = escalaDecimal(d);
+            long denomEsc = Math.round(d * escala);
+            sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
+            sb.append("    IMUL EAX, ").append(escala).append("    ; / ").append(q.arg2)
+              .append(" (escala x").append(escala).append(")\n");
+            sb.append("    MOV EBX, ").append(denomEsc).append("\n");
+        } else {
+            sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
+            sb.append("    MOV EBX, ").append(operando(q.arg2)).append("\n");
+        }
+        // Protección en tiempo de ejecución contra división entre cero
+        sb.append("    CMP EBX, 0\n");
+        sb.append("    JNE ").append(lblOk).append("\n");
+        sb.append("    XOR EAX, EAX\n");
+        sb.append("    JMP ").append(lblFin).append("\n");
+        sb.append(lblOk).append(":\n");
+        sb.append("    CDQ\n");
+        sb.append("    IDIV EBX\n");
+        sb.append(lblFin).append(":\n");
+        sb.append("    MOV [").append(dst).append("], EAX\n");
+    }
+
+    /** Escala potencia de 10 (100..100000) para representar decimales pequeños sin colapsarlos a 0. */
+    private static long escalaDecimal(double valor) {
+        double abs = Math.abs(valor);
+        if (abs == 0.0) return 100L;
+        long escala = 100L;
+        while (escala < 100_000L && Math.round(abs * escala) == 0L) {
+            escala *= 10L;
+        }
+        return escala;
     }
 
     private void emitirRutinasSenal(StringBuilder sb, Set<String> rutinas) {
@@ -1159,11 +1258,13 @@ public final class GeneradorCodigoObjeto {
                     sb.append("\nrt_seno:\n");
                     sb.append("    PUSH EBP\n");
                     sb.append("    MOV EBP, ESP\n");
+                    sb.append("    PUSH EBX\n");
                     sb.append("    MOV EAX, [EBP+8]     ; amplitud\n");
                     sb.append("    IMUL EAX, 7          ; aprox entera de sin(45 deg) ~ 0.7\n");
                     sb.append("    CDQ\n");
                     sb.append("    MOV EBX, 10\n");
                     sb.append("    IDIV EBX\n");
+                    sb.append("    POP EBX\n");
                     sb.append("    POP EBP\n");
                     sb.append("    RET\n");
                 }
@@ -1171,11 +1272,13 @@ public final class GeneradorCodigoObjeto {
                     sb.append("\nrt_coseno:\n");
                     sb.append("    PUSH EBP\n");
                     sb.append("    MOV EBP, ESP\n");
+                    sb.append("    PUSH EBX\n");
                     sb.append("    MOV EAX, [EBP+8]     ; amplitud\n");
                     sb.append("    IMUL EAX, 7          ; aprox entera de cos(45 deg) ~ 0.7\n");
                     sb.append("    CDQ\n");
                     sb.append("    MOV EBX, 10\n");
                     sb.append("    IDIV EBX\n");
+                    sb.append("    POP EBX\n");
                     sb.append("    POP EBP\n");
                     sb.append("    RET\n");
                 }
@@ -1191,17 +1294,66 @@ public final class GeneradorCodigoObjeto {
         }
     }
 
-    private static String operando(String arg) {
+    private String operando(String arg) {
         if (arg == null) return "0";
         if (ESTADOS_LITERAL.contains(arg)) return arg;
         if (esNumero(arg)) return formatoEntero(arg);
-        return "[" + arg + "]";
+        return "[" + asmSym(arg) + "]";
     }
 
-    private static String operandoPila(String arg) {
+    private String operandoPila(String arg) {
         if (arg == null) return "0";
         if (esNumero(arg)) return formatoEntero(arg);
-        return "dword [" + arg + "]";
+        return "dword [" + asmSym(arg) + "]";
+    }
+
+    /**
+     * Devuelve un nombre de símbolo seguro para NASM: conserva intactos los
+     * identificadores ASCII válidos que no chocan con palabras reservadas ni
+     * prefijos internos, y prefija/sanitiza solo cuando hay riesgo de colisión.
+     */
+    private String asmSym(String nombre) {
+        if (nombre == null || nombre.isEmpty()) return "v_anon";
+        if ("estado".equals(nombre) || "muestreo".equals(nombre)) return nombre;
+        String existente = mapaSimbolos.get(nombre);
+        if (existente != null) return existente;
+
+        StringBuilder limpio = new StringBuilder();
+        boolean requirioSanitizar = false;
+        for (int i = 0; i < nombre.length(); i++) {
+            char c = nombre.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9') || c == '_') {
+                limpio.append(c);
+            } else {
+                limpio.append("_u").append(Integer.toHexString(c));
+                requirioSanitizar = true;
+            }
+        }
+        String base = limpio.toString();
+        String lower = base.toLowerCase(Locale.ROOT);
+        boolean colisiona = requirioSanitizar
+            || RESERVADAS_NASM.contains(lower)
+            || ESTADOS_LITERAL.contains(base.toUpperCase(Locale.ROOT))
+            || lower.startsWith("rt_") || lower.startsWith("con_")
+            || lower.startsWith("grf_") || lower.startsWith("bar_")
+            || lower.startsWith("col_") || base.startsWith("_")
+            || (base.length() >= 2 && (base.charAt(0) == 'L' || base.charAt(0) == 'l')
+                && base.substring(1).chars().allMatch(Character::isDigit));
+
+        String candidato = colisiona ? "v_" + base : base;
+        String unico = candidato;
+        int sufijo = 1;
+        while (simbolosAsmUsados.contains(unico)) {
+            unico = candidato + "_" + (sufijo++);
+        }
+        simbolosAsmUsados.add(unico);
+        mapaSimbolos.put(nombre, unico);
+        return unico;
+    }
+
+    private static boolean esIdentificadorVariable(String s) {
+        return s != null && !s.isEmpty() && !esNumero(s) && !ESTADOS_LITERAL.contains(s);
     }
 
     private static String formatoEntero(String num) {

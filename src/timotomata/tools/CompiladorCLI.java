@@ -126,8 +126,10 @@ public final class CompiladorCLI {
 
         if (generarObjeto && limpio) {
             TablaCuadruplos cuadruplos = new GeneradorCuadruplos().generar(programa);
+            List<String> nombresUsuario = programa.simbolos.todos().stream()
+                .map(Simbolo::nombre).toList();
             ResultadoOptimizacion opt = new OptimizadorCuadruplos()
-                .optimizar(cuadruplos, programa.actuadores);
+                .optimizar(cuadruplos, programa.actuadores, nombresUsuario);
             String nombre = ruta.getFileName().toString();
             int punto = nombre.lastIndexOf('.');
             String base = punto > 0 ? nombre.substring(0, punto) : nombre;
@@ -199,8 +201,10 @@ public final class CompiladorCLI {
                 System.out.println("     " + q);
             }
 
+            List<String> nombresUsuario = programa.simbolos.todos().stream()
+                .map(Simbolo::nombre).toList();
             ResultadoOptimizacion opt = new OptimizadorCuadruplos()
-                .optimizar(cuadruplos, programa.actuadores);
+                .optimizar(cuadruplos, programa.actuadores, nombresUsuario);
             System.out.printf(
                 "  -- codigo optimizado (%d -> %d cuadruplos, -%.1f%% | temporales %d -> %d | saltos %d -> %d) --%n",
                 opt.cuadruplosAntes, opt.cuadruplosDespues,

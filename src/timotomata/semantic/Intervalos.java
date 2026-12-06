@@ -241,6 +241,7 @@ public final class Intervalos {
             if (!i.esVacio()) r.add(i);
         }
         r.sort(Comparator.comparingDouble(Intervalo::lo)
+                          .thenComparing((a, b) -> Boolean.compare(b.loInc(), a.loInc()))
                           .thenComparingDouble(Intervalo::hi));
 
         List<Intervalo> out = new ArrayList<>();
@@ -250,12 +251,16 @@ public final class Intervalos {
                 continue;
             }
             Intervalo ult = out.get(out.size() - 1);
-            if (i.lo() < ult.hi() || (i.lo() == ult.hi() && ult.hiInc() && i.loInc())) {
-                // Se tocan o se solapan: se funden.
+            if (i.lo() < ult.hi() || (i.lo() == ult.hi() && (ult.hiInc() || i.loInc()))) {
+                // Se tocan o se solapan: se funden preservando la inclusión de extremos.
+                boolean nuevoHiInc;
+                if (ult.hi() > i.hi()) nuevoHiInc = ult.hiInc();
+                else if (i.hi() > ult.hi()) nuevoHiInc = i.hiInc();
+                else nuevoHiInc = ult.hiInc() || i.hiInc();
                 out.set(out.size() - 1, new Intervalo(
                     ult.lo(), ult.loInc(),
                     Math.max(ult.hi(), i.hi()),
-                    (ult.hi() > i.hi()) ? ult.hiInc() : i.hiInc()));
+                    nuevoHiInc));
             } else {
                 out.add(i);
             }

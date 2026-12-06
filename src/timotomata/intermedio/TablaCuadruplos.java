@@ -1,7 +1,10 @@
 package timotomata.intermedio;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Tabla de cuadruplos de un programa, con los contadores que hacen falta para
@@ -15,8 +18,17 @@ import java.util.List;
 public final class TablaCuadruplos {
 
     private final List<Cuadruplo> lista = new ArrayList<>();
+    private final Set<String> nombresReservados = new HashSet<>();
     private int contadorTemporales;
     private int contadorEtiquetas;
+
+    public TablaCuadruplos() { }
+
+    public TablaCuadruplos(Collection<String> nombresUsuario) {
+        if (nombresUsuario != null) {
+            this.nombresReservados.addAll(nombresUsuario);
+        }
+    }
 
     /**
      * Agrega una instruccion y devuelve el cuadruplo creado.
@@ -31,9 +43,13 @@ public final class TablaCuadruplos {
         return c;
     }
 
-    /** Siguiente temporal libre: {@code t0}, {@code t1}, ... */
+    /** Siguiente temporal libre: {@code t0}, {@code t1}, ... (evita colisionar con variables de usuario). */
     public String nuevoTemporal() {
-        return "t" + contadorTemporales++;
+        String nombre;
+        do {
+            nombre = "t" + contadorTemporales++;
+        } while (nombresReservados.contains(nombre));
+        return nombre;
     }
 
     /** Siguiente etiqueta libre: {@code L1}, {@code L2}, ... */

@@ -73,6 +73,7 @@ public final class GeneradorCuadruplos {
     private static final String ETIQUETA_FIN = "FIN";
 
     private TablaCuadruplos tabla;
+    private boolean emitioGotoFin;
 
     /**
      * Traduce el programa completo.
@@ -80,8 +81,17 @@ public final class GeneradorCuadruplos {
      * @return la tabla de cuadruplos; vacia si el programa es {@code null}.
      */
     public TablaCuadruplos generar(Programa programa) {
-        tabla = new TablaCuadruplos();
-        if (programa == null) return tabla;
+        emitioGotoFin = false;
+        if (programa == null) {
+            tabla = new TablaCuadruplos();
+            return tabla;
+        }
+
+        List<String> nombresUsuario = new ArrayList<>();
+        for (Simbolo s : programa.simbolos.todos()) {
+            nombresUsuario.add(s.nombre());
+        }
+        tabla = new TablaCuadruplos(nombresUsuario);
 
         record Inicializacion(String valor, String destino, int linea) {}
         List<Inicializacion> inits = new ArrayList<>();
@@ -116,8 +126,16 @@ public final class GeneradorCuadruplos {
         }
 
         if (usaEstructurado) {
+            // En modo estructurado, si se declaro defecto pero no estado inicial,
+            // se fija al inicio para no sobrescribir asignaciones hechas por los bloques.
+            if (programa.estadoPorDefecto != null && programa.estadoInicial == null) {
+                tabla.emitir("=", estado(programa.estadoPorDefecto), null, ESTADO,
+                    programa.lineaEstadoPorDefecto);
+            }
             for (Sentencia s : programa.sentencias) {
-                generarSentencia(s);
+                // Las reglas cortas mezcladas con bloques/actuadores se ejecutan secuencialmente
+                // sin GOTO FIN global, para no omitir bloques o actuadores posteriores.
+                generarSentencia(s, true);
             }
         } else {
             for (Calculo calculo : programa.calculos) {
@@ -126,16 +144,16 @@ public final class GeneradorCuadruplos {
             for (Regla regla : programa.reglas) {
                 generarRegla(regla);
             }
+
+            // El estado por defecto solo se alcanza si ninguna regla disparo:
+            // todas las que disparan saltan a FIN, que va justo despues.
+            if (programa.estadoPorDefecto != null) {
+                tabla.emitir("=", estado(programa.estadoPorDefecto), null, ESTADO,
+                    programa.lineaEstadoPorDefecto);
+            }
         }
 
-        // El estado por defecto solo se alcanza si ninguna regla disparo:
-        // todas las que disparan saltan a FIN, que va justo despues.
-        if (programa.estadoPorDefecto != null) {
-            tabla.emitir("=", estado(programa.estadoPorDefecto), null, ESTADO,
-                programa.lineaEstadoPorDefecto);
-        }
-
-        if (!programa.reglas.isEmpty()) {
+        if (emitioGotoFin) {
             tabla.emitir("LABEL", null, null, ETIQUETA_FIN, 0);
         }
 
@@ -422,6 +440,7 @@ public final class GeneradorCuadruplos {
             tabla.emitir("LABEL", null, null, etiquetaVerdadera, regla.linea);
             tabla.emitir("=", estado(regla.estado), null, ESTADO, regla.linea);
             tabla.emitir("GOTO", null, null, ETIQUETA_FIN, regla.linea);
+            emitioGotoFin = true;
 
             tabla.emitir("LABEL", null, null, etiquetaFalsa, regla.linea);
             tabla.emitir("=", estado(regla.estadoSino), null, ESTADO, regla.linea);
@@ -432,6 +451,7 @@ public final class GeneradorCuadruplos {
             tabla.emitir("LABEL", null, null, etiquetaVerdadera, regla.linea);
             tabla.emitir("=", estado(regla.estado), null, ESTADO, regla.linea);
             tabla.emitir("GOTO", null, null, ETIQUETA_FIN, regla.linea);
+            emitioGotoFin = true;
 
             tabla.emitir("LABEL", null, null, etiquetaSiguiente, regla.linea);
         }

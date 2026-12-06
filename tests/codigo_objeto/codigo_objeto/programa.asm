@@ -61,13 +61,6 @@ section .data
     desvio_red           dd 0    ; SENAL ELECTRICO
     desvio_fase          dd 0    ; SENAL ELECTRICO
 
-    ; Buffers circulares y fases de operaciones de senal
-    ref_senoidal_fase    dd 0             ; acumulador de fase de ref_senoidal
-    ref_cuadratura_fase  dd 0             ; acumulador de fase de ref_cuadratura
-    pulso_pwm_fase       dd 0             ; acumulador de fase de pulso_pwm
-    voltaje_prom_buf     times 10 dd 0    ; buffer de voltaje_prom
-    temp_pico_buf        times 20 dd 0    ; buffer de temp_pico
-
     ; Temporales de trabajo
     t0                   dd 0
     t1                   dd 0
@@ -100,7 +93,7 @@ section .data
     con_est_pico   db "PICO", 10, 0
     con_est_caida  db "CAIDA", 10, 0
     con_est_ines   db "INESTABLE", 10, 0
-    con_tbl_sep    db "+--------------------------+-------------+--------------+ ", 10, 0
+    con_tbl_sep    db "+--------------------------+-------------+--------------+", 10, 0
     con_tbl_hdr    db "| Variable                 | Tipo        |        Valor |", 10, 0
     con_tbl_row    db "| %-24s | %-11s | %12d |", 10, 0
     con_tipo_act   db "ACTUADOR", 0
@@ -137,15 +130,21 @@ section .text
     global CMAIN
 
 CMAIN:
+    PUSH EBX
+
     ; 1. Abrir consola interactiva dedicada
     CALL rt_con_abrir
+    CMP dword [con_out_fp], 0
+    JE _CMAIN_ERR_CON
+    CMP dword [con_in_fp], 0
+    JE _CMAIN_ERR_CON
 
     ; 2. Lectura interactiva de sensores
     CALL rt_leer_sensores
 
     ; 3. Ejecucion de calculos y reglas
     ;   0: (=, 0.01, -, muestreo)
-    MOV EAX, 10    ; 0.01 s
+    MOV EAX, 10    ; 0.01 s (en ms)
     MOV [muestreo], EAX
     ;   1: (=, NORMAL, -, estado)
     MOV EAX, NORMAL
@@ -328,7 +327,24 @@ L4:
 
     ; 5. Esperar ENTER y cerrar consola
     CALL rt_con_cerrar
+    JMP _CMAIN_FIN
 
+_CMAIN_ERR_CON:
+    CMP dword [con_out_fp], 0
+    JE _CMAIN_ERR_IN
+    PUSH dword [con_out_fp]
+    CALL fclose
+    ADD ESP, 4
+_CMAIN_ERR_IN:
+    CMP dword [con_in_fp], 0
+    JE _CMAIN_ERR_FREE
+    PUSH dword [con_in_fp]
+    CALL fclose
+    ADD ESP, 4
+_CMAIN_ERR_FREE:
+    CALL FreeConsole@0
+_CMAIN_FIN:
+    POP EBX
     XOR EAX, EAX
     RET
 
@@ -373,6 +389,8 @@ rt_con_abrir:
     CALL fopen
     ADD ESP, 8
     MOV [con_in_fp], EAX
+    CMP dword [con_out_fp], 0
+    JE _CON_ABRIR_FIN
     PUSH COL_CYAN
     CALL rt_color
     ADD ESP, 4
@@ -383,6 +401,7 @@ rt_con_abrir:
     PUSH COL_DEF
     CALL rt_color
     ADD ESP, 4
+_CON_ABRIR_FIN:
     POP EBP
     RET
 
@@ -414,6 +433,15 @@ rt_leer_sensores:
     PUSH dword [con_in_fp]
     CALL fscanf
     ADD ESP, 12
+_FLUSH_LN_1:
+    PUSH dword [con_in_fp]
+    CALL fgetc
+    ADD ESP, 4
+    CMP EAX, 10
+    JE _FLUSH_OK_1
+    CMP EAX, -1
+    JNE _FLUSH_LN_1
+_FLUSH_OK_1:
     PUSH COL_DEF
     CALL rt_color
     ADD ESP, 4
@@ -432,15 +460,15 @@ rt_leer_sensores:
     PUSH dword [con_in_fp]
     CALL fscanf
     ADD ESP, 12
-_FLUSH_LN:
+_FLUSH_LN_2:
     PUSH dword [con_in_fp]
     CALL fgetc
     ADD ESP, 4
     CMP EAX, 10
-    JE _FLUSH_OK
+    JE _FLUSH_OK_2
     CMP EAX, -1
-    JNE _FLUSH_LN
-_FLUSH_OK:
+    JNE _FLUSH_LN_2
+_FLUSH_OK_2:
     PUSH COL_DEF
     CALL rt_color
     ADD ESP, 4
@@ -858,22 +886,26 @@ _OA_FIN:
 rt_seno:
     PUSH EBP
     MOV EBP, ESP
+    PUSH EBX
     MOV EAX, [EBP+8]     ; amplitud
     IMUL EAX, 7          ; aprox entera de sin(45 deg) ~ 0.7
     CDQ
     MOV EBX, 10
     IDIV EBX
+    POP EBX
     POP EBP
     RET
 
 rt_coseno:
     PUSH EBP
     MOV EBP, ESP
+    PUSH EBX
     MOV EAX, [EBP+8]     ; amplitud
     IMUL EAX, 7          ; aprox entera de cos(45 deg) ~ 0.7
     CDQ
     MOV EBX, 10
     IDIV EBX
+    POP EBX
     POP EBP
     RET
 

@@ -1,7 +1,7 @@
 ; ============================================================================
 ;  CODIGO OBJETO (NASM x86 32-bit para SASM) - Compilador Timotomata
-;  Fuente     : test_bloques_actuadores.txt
-;  Cuadruplos : 50 (optimizados)
+;  Fuente     : 01_monitor_electrico_basico.tm
+;  Cuadruplos : 30 (optimizados)
 ;  Ejecucion  : Abrir en SASM (Modo x86, NASM) -> Build & Run
 ;  Interfaz   : Consola interactiva dedicada con tablas y graficas ASCII
 ; ============================================================================
@@ -45,44 +45,34 @@ section .data
 
     ; Sensores (canales de entrada)
     voltaje              dd 0    ; SENSOR ELECTRICO
-    temperatura          dd 0    ; SENSOR TERMICO
 
     ; Actuadores (salidas del controlador)
-    ventilador           dd 0    ; ACTUADOR
-    corte_energia        dd 0    ; ACTUADOR
+    rele_corte           dd 0    ; ACTUADOR
     alarma               dd 0    ; ACTUADOR
-    nivel_pwm            dd 0    ; ACTUADOR
 
     ; Senales derivadas
     voltaje_prom         dd 0    ; SENAL ELECTRICO
-    exceso               dd 0    ; SENAL ELECTRICO
-
-    ; Buffers circulares y fases de operaciones de senal
-    voltaje_prom_buf     times 10 dd 0    ; buffer de voltaje_prom
+    variacion            dd 0    ; SENAL ELECTRICO
 
     ; Temporales de trabajo
     t0                   dd 0
     t1                   dd 0
     t2                   dd 0
     t3                   dd 0
-    t4                   dd 0
-    t5                   dd 0
-    t6                   dd 0
-    t7                   dd 0
 
     ; Manejadores y cadenas de consola interactiva
     con_in_fp      dd 0
     con_out_fp     dd 0
     con_hout       dd 0
     con_col_act    dd -1
-    con_titulo     db "Timotomata - test_bloques_actuadores.txt", 0
+    con_titulo     db "Timotomata - 01_monitor_electrico_basico.tm", 0
     con_in_dev     db "CONIN$", 0
     con_out_dev    db "CONOUT$", 0
     con_modo_r     db "r", 0
     con_modo_w     db "w", 0
     con_fmt_d      db "%d", 0
     con_banner     db "========================================================================", 10
-                   db "  TIMOTOMATA  |  test_bloques_actuadores.txt", 10
+                   db "  TIMOTOMATA  |  01_monitor_electrico_basico.tm", 10
                    db "========================================================================", 10, 0
     con_sec_in     db 10, "[ ENTRADA DE SENSORES ]", 10, 0
     con_sec_res    db 10, "[ RESULTADO DEL SISTEMA ]", 10, 0
@@ -91,47 +81,47 @@ section .data
     con_est_pico   db "PICO", 10, 0
     con_est_caida  db "CAIDA", 10, 0
     con_est_ines   db "INESTABLE", 10, 0
-    con_tbl_sep    db "+--------------------------+-------------+--------------+ ", 10, 0
+    con_tbl_sep    db "+--------------------------+-------------+--------------+", 10, 0
     con_tbl_hdr    db "| Variable                 | Tipo        |        Valor |", 10, 0
     con_tbl_row    db "| %-24s | %-11s | %12d |", 10, 0
     con_tipo_act   db "ACTUADOR", 0
     con_tipo_sen   db "SENAL", 0
     con_pausa      db 10, "Presione ENTER para salir...", 0
-    con_p_voltaje db "  voltaje     [ELECTRICO] : ", 0
-    con_p_temperatura db "  temperatura [TERMICO] : ", 0
-    con_n_act_ventilador db "ventilador", 0
-    con_n_act_corte_energia db "corte_energia", 0
+    con_p_voltaje db "  voltaje [ELECTRICO] : ", 0
+    con_n_act_rele_corte db "rele_corte", 0
     con_n_act_alarma db "alarma", 0
-    con_n_act_nivel_pwm db "nivel_pwm", 0
     con_n_sen_voltaje_prom db "voltaje_prom", 0
-    con_n_sen_exceso db "exceso", 0
+    con_n_sen_variacion db "variacion", 0
 
     ; Datos para grafica de barras ASCII en consola
     con_sec_grf    db 10, "[ GRAFICA DE TELEMETRIA ]", 10, 0
     bar_lbl_fmt    db "  %-18s [", 0
     bar_val_fmt    db "] %6d", 10, 0
     bar_b_0        db "voltaje", 0
-    bar_b_1        db "temperatura", 0
-    bar_b_2        db "voltaje_prom", 0
-    bar_b_3        db "exceso", 0
-    bar_b_4        db "ventilador", 0
-    bar_b_5        db "corte_energia", 0
-    bar_b_6        db "alarma", 0
-    bar_b_7        db "nivel_pwm", 0
+    bar_b_1        db "voltaje_prom", 0
+    bar_b_2        db "variacion", 0
+    bar_b_3        db "rele_corte", 0
+    bar_b_4        db "alarma", 0
 
 section .text
     global CMAIN
 
 CMAIN:
+    PUSH EBX
+
     ; 1. Abrir consola interactiva dedicada
     CALL rt_con_abrir
+    CMP dword [con_out_fp], 0
+    JE _CMAIN_ERR_CON
+    CMP dword [con_in_fp], 0
+    JE _CMAIN_ERR_CON
 
     ; 2. Lectura interactiva de sensores
     CALL rt_leer_sensores
 
     ; 3. Ejecucion de calculos y reglas
     ;   0: (=, 0.01, -, muestreo)
-    MOV EAX, 10    ; 0.01 s
+    MOV EAX, 10    ; 0.01 s (en ms)
     MOV [muestreo], EAX
     ;   1: (=, NORMAL, -, estado)
     MOV EAX, NORMAL
@@ -142,167 +132,97 @@ CMAIN:
     CALL rt_promedio
     ADD ESP, 8
     MOV [voltaje_prom], EAX
-    ;   3: (>, voltaje, 240, t0)
+    ;   3: (-, voltaje, voltaje_prom, t0)
     MOV EAX, [voltaje]
-    MOV EBX, 240
-    CMP EAX, EBX
-    SETG AL
-    MOVZX EAX, AL
+    MOV EBX, [voltaje_prom]
+    SUB EAX, EBX
     MOV [t0], EAX
-    ;   4: (JF, t0, -, L2)
+    ;   4: (ABS, t0, -, variacion)
     MOV EAX, [t0]
     CMP EAX, 0
-    JE L2
-    ;   5: (-, voltaje, 240, exceso)
+    JGE _ABS_OK_1
+    NEG EAX
+_ABS_OK_1:
+    MOV [variacion], EAX
+    ;   5: (>=, voltaje, 240, t1)
     MOV EAX, [voltaje]
     MOV EBX, 240
-    SUB EAX, EBX
-    MOV [exceso], EAX
-    ;   6: (>, temperatura, 80, t1)
-    MOV EAX, [temperatura]
-    MOV EBX, 80
     CMP EAX, EBX
-    SETG AL
+    SETGE AL
     MOVZX EAX, AL
     MOV [t1], EAX
-    ;   7: (>, exceso, 15, t2)
-    MOV EAX, [exceso]
-    MOV EBX, 15
-    CMP EAX, EBX
-    SETG AL
-    MOVZX EAX, AL
-    MOV [t2], EAX
-    ;   8: (AND, t1, t2, t3)
+    ;   6: (JF, t1, -, L1)
     MOV EAX, [t1]
-    AND EAX, [t2]
-    MOV [t3], EAX
-    ;   9: (JF, t3, -, L1)
-    MOV EAX, [t3]
     CMP EAX, 0
     JE L1
-    ;  10: (=, INESTABLE, -, estado)
-    MOV EAX, INESTABLE
-    MOV [estado], EAX
-    ;  11: (=, 1, -, ventilador)
-    MOV EAX, 1
-    MOV [ventilador], EAX
-    ;  12: (=, 1, -, corte_energia)
-    MOV EAX, 1
-    MOV [corte_energia], EAX
-    ;  13: (=, 1, -, alarma)
-    MOV EAX, 1
-    MOV [alarma], EAX
-    ;  14: (+, exceso, exceso, nivel_pwm)
-    MOV EAX, [exceso]
-    MOV EBX, [exceso]
-    ADD EAX, EBX
-    MOV [nivel_pwm], EAX
-    ;  15: (GOTO, -, -, L5)
-    JMP L5
-L1:
-    ;  17: (=, PICO, -, estado)
+    ;   7: (=, PICO, -, estado)
     MOV EAX, PICO
     MOV [estado], EAX
-    ;  18: (=, 1, -, ventilador)
+    ;   8: (=, 1, -, rele_corte)
     MOV EAX, 1
-    MOV [ventilador], EAX
-    ;  19: (=, 0, -, corte_energia)
-    MOV EAX, 0
-    MOV [corte_energia], EAX
-    ;  20: (=, 1, -, alarma)
+    MOV [rele_corte], EAX
+    ;   9: (=, 1, -, alarma)
     MOV EAX, 1
     MOV [alarma], EAX
-    ;  21: (=, exceso, -, nivel_pwm)
-    MOV EAX, [exceso]
-    MOV [nivel_pwm], EAX
-    ;  22: (GOTO, -, -, L5)
-    JMP L5
-L2:
-    ;  24: (<, voltaje, 180, t4)
+    ;  10: (GOTO, -, -, L4)
+    JMP L4
+L1:
+    ;  12: (<=, voltaje, 180, t2)
     MOV EAX, [voltaje]
     MOV EBX, 180
     CMP EAX, EBX
-    SETL AL
+    SETLE AL
     MOVZX EAX, AL
-    MOV [t4], EAX
-    ;  25: (JF, t4, -, L3)
-    MOV EAX, [t4]
+    MOV [t2], EAX
+    ;  13: (JF, t2, -, L2)
+    MOV EAX, [t2]
     CMP EAX, 0
-    JE L3
-    ;  26: (=, CAIDA, -, estado)
+    JE L2
+    ;  14: (=, CAIDA, -, estado)
     MOV EAX, CAIDA
     MOV [estado], EAX
-    ;  27: (=, 0, -, ventilador)
-    MOV EAX, 0
-    MOV [ventilador], EAX
-    ;  28: (=, 0, -, corte_energia)
-    MOV EAX, 0
-    MOV [corte_energia], EAX
-    ;  29: (=, 1, -, alarma)
+    ;  15: (=, 1, -, rele_corte)
+    MOV EAX, 1
+    MOV [rele_corte], EAX
+    ;  16: (=, 1, -, alarma)
     MOV EAX, 1
     MOV [alarma], EAX
-    ;  30: (=, 0, -, nivel_pwm)
-    MOV EAX, 0
-    MOV [nivel_pwm], EAX
-    ;  31: (GOTO, -, -, L5)
-    JMP L5
-L3:
-    ;  33: (>, temperatura, 110, t5)
-    MOV EAX, [temperatura]
-    MOV EBX, 110
+    ;  17: (GOTO, -, -, L4)
+    JMP L4
+L2:
+    ;  19: (>, variacion, 25, t3)
+    MOV EAX, [variacion]
+    MOV EBX, 25
     CMP EAX, EBX
     SETG AL
     MOVZX EAX, AL
-    MOV [t5], EAX
-    ;  34: (>, voltaje_prom, 240, t6)
-    MOV EAX, [voltaje_prom]
-    MOV EBX, 240
-    CMP EAX, EBX
-    SETG AL
-    MOVZX EAX, AL
-    MOV [t6], EAX
-    ;  35: (OR, t5, t6, t7)
-    MOV EAX, [t5]
-    OR EAX, [t6]
-    MOV [t7], EAX
-    ;  36: (JF, t7, -, L4)
-    MOV EAX, [t7]
+    MOV [t3], EAX
+    ;  20: (JF, t3, -, L3)
+    MOV EAX, [t3]
     CMP EAX, 0
-    JE L4
-    ;  37: (=, INESTABLE, -, estado)
+    JE L3
+    ;  21: (=, INESTABLE, -, estado)
     MOV EAX, INESTABLE
     MOV [estado], EAX
-    ;  38: (=, 1, -, ventilador)
-    MOV EAX, 1
-    MOV [ventilador], EAX
-    ;  39: (=, 1, -, corte_energia)
-    MOV EAX, 1
-    MOV [corte_energia], EAX
-    ;  40: (=, 1, -, alarma)
+    ;  22: (=, 0, -, rele_corte)
+    MOV EAX, 0
+    MOV [rele_corte], EAX
+    ;  23: (=, 1, -, alarma)
     MOV EAX, 1
     MOV [alarma], EAX
-    ;  41: (=, 100, -, nivel_pwm)
-    MOV EAX, 100
-    MOV [nivel_pwm], EAX
-    ;  42: (GOTO, -, -, L5)
-    JMP L5
-L4:
-    ;  44: (=, NORMAL, -, estado)
+    ;  24: (GOTO, -, -, L4)
+    JMP L4
+L3:
+    ;  26: (=, NORMAL, -, estado)
     MOV EAX, NORMAL
     MOV [estado], EAX
-    ;  45: (=, 0, -, ventilador)
+    ;  27: (=, 0, -, rele_corte)
     MOV EAX, 0
-    MOV [ventilador], EAX
-    ;  46: (=, 0, -, corte_energia)
-    MOV EAX, 0
-    MOV [corte_energia], EAX
-    ;  47: (=, 0, -, alarma)
+    MOV [rele_corte], EAX
+    ;  28: (=, 0, -, alarma)
     MOV EAX, 0
     MOV [alarma], EAX
-    ;  48: (=, 0, -, nivel_pwm)
-    MOV EAX, 0
-    MOV [nivel_pwm], EAX
-L5:
+L4:
 
     ; 4. Tabla de resultados y graficas ASCII en consola
     CALL rt_mostrar_resultados
@@ -310,7 +230,24 @@ L5:
 
     ; 5. Esperar ENTER y cerrar consola
     CALL rt_con_cerrar
+    JMP _CMAIN_FIN
 
+_CMAIN_ERR_CON:
+    CMP dword [con_out_fp], 0
+    JE _CMAIN_ERR_IN
+    PUSH dword [con_out_fp]
+    CALL fclose
+    ADD ESP, 4
+_CMAIN_ERR_IN:
+    CMP dword [con_in_fp], 0
+    JE _CMAIN_ERR_FREE
+    PUSH dword [con_in_fp]
+    CALL fclose
+    ADD ESP, 4
+_CMAIN_ERR_FREE:
+    CALL FreeConsole@0
+_CMAIN_FIN:
+    POP EBX
     XOR EAX, EAX
     RET
 
@@ -355,6 +292,8 @@ rt_con_abrir:
     CALL fopen
     ADD ESP, 8
     MOV [con_in_fp], EAX
+    CMP dword [con_out_fp], 0
+    JE _CON_ABRIR_FIN
     PUSH COL_CYAN
     CALL rt_color
     ADD ESP, 4
@@ -365,6 +304,7 @@ rt_con_abrir:
     PUSH COL_DEF
     CALL rt_color
     ADD ESP, 4
+_CON_ABRIR_FIN:
     POP EBP
     RET
 
@@ -396,33 +336,15 @@ rt_leer_sensores:
     PUSH dword [con_in_fp]
     CALL fscanf
     ADD ESP, 12
-    PUSH COL_DEF
-    CALL rt_color
-    ADD ESP, 4
-    PUSH con_p_temperatura
-    PUSH dword [con_out_fp]
-    CALL fprintf
-    ADD ESP, 8
-    PUSH COL_BLAN
-    CALL rt_color
-    ADD ESP, 4
-    PUSH dword [con_out_fp]
-    CALL fflush
-    ADD ESP, 4
-    PUSH temperatura
-    PUSH con_fmt_d
-    PUSH dword [con_in_fp]
-    CALL fscanf
-    ADD ESP, 12
-_FLUSH_LN:
+_FLUSH_LN_1:
     PUSH dword [con_in_fp]
     CALL fgetc
     ADD ESP, 4
     CMP EAX, 10
-    JE _FLUSH_OK
+    JE _FLUSH_OK_1
     CMP EAX, -1
-    JNE _FLUSH_LN
-_FLUSH_OK:
+    JNE _FLUSH_LN_1
+_FLUSH_OK_1:
     PUSH COL_DEF
     CALL rt_color
     ADD ESP, 4
@@ -503,16 +425,9 @@ _EST_PRN:
     PUSH COL_VERDE
     CALL rt_color
     ADD ESP, 4
-    PUSH dword [ventilador]
+    PUSH dword [rele_corte]
     PUSH con_tipo_act
-    PUSH con_n_act_ventilador
-    PUSH con_tbl_row
-    PUSH dword [con_out_fp]
-    CALL fprintf
-    ADD ESP, 20
-    PUSH dword [corte_energia]
-    PUSH con_tipo_act
-    PUSH con_n_act_corte_energia
+    PUSH con_n_act_rele_corte
     PUSH con_tbl_row
     PUSH dword [con_out_fp]
     CALL fprintf
@@ -520,13 +435,6 @@ _EST_PRN:
     PUSH dword [alarma]
     PUSH con_tipo_act
     PUSH con_n_act_alarma
-    PUSH con_tbl_row
-    PUSH dword [con_out_fp]
-    CALL fprintf
-    ADD ESP, 20
-    PUSH dword [nivel_pwm]
-    PUSH con_tipo_act
-    PUSH con_n_act_nivel_pwm
     PUSH con_tbl_row
     PUSH dword [con_out_fp]
     CALL fprintf
@@ -541,9 +449,9 @@ _EST_PRN:
     PUSH dword [con_out_fp]
     CALL fprintf
     ADD ESP, 20
-    PUSH dword [exceso]
+    PUSH dword [variacion]
     PUSH con_tipo_sen
-    PUSH con_n_sen_exceso
+    PUSH con_n_sen_variacion
     PUSH con_tbl_row
     PUSH dword [con_out_fp]
     CALL fprintf
@@ -609,45 +517,27 @@ rt_mostrar_graficas:
     CALL rt_dibujar_barra_ascii
     ADD ESP, 16
     PUSH 250
-    PUSH COL_AZUL
-    PUSH bar_b_1
-    PUSH dword [temperatura]
-    CALL rt_dibujar_barra_ascii
-    ADD ESP, 16
-    PUSH 250
     PUSH COL_MAG
-    PUSH bar_b_2
+    PUSH bar_b_1
     PUSH dword [voltaje_prom]
     CALL rt_dibujar_barra_ascii
     ADD ESP, 16
     PUSH 250
     PUSH COL_MAG
+    PUSH bar_b_2
+    PUSH dword [variacion]
+    CALL rt_dibujar_barra_ascii
+    ADD ESP, 16
+    PUSH 100
+    PUSH COL_VERDE
     PUSH bar_b_3
-    PUSH dword [exceso]
+    PUSH dword [rele_corte]
     CALL rt_dibujar_barra_ascii
     ADD ESP, 16
     PUSH 100
     PUSH COL_VERDE
     PUSH bar_b_4
-    PUSH dword [ventilador]
-    CALL rt_dibujar_barra_ascii
-    ADD ESP, 16
-    PUSH 100
-    PUSH COL_VERDE
-    PUSH bar_b_5
-    PUSH dword [corte_energia]
-    CALL rt_dibujar_barra_ascii
-    ADD ESP, 16
-    PUSH 100
-    PUSH COL_VERDE
-    PUSH bar_b_6
     PUSH dword [alarma]
-    CALL rt_dibujar_barra_ascii
-    ADD ESP, 16
-    PUSH 100
-    PUSH COL_VERDE
-    PUSH bar_b_7
-    PUSH dword [nivel_pwm]
     CALL rt_dibujar_barra_ascii
     ADD ESP, 16
     PUSH COL_DEF
@@ -662,23 +552,27 @@ rt_dibujar_barra_ascii:
     PUSH EBX
     PUSH EDI
 
+    MOV EBX, [EBP+20]
+    CMP EBX, 0
+    JG _BA_ESC_OK
+    MOV EBX, 100
+_BA_ESC_OK:
     MOV EAX, [EBP+8]
     CMP EAX, 0
     JGE _BA_POS
     NEG EAX
+    JNO _BA_POS
+    MOV EAX, 40          ; INT_MIN -> barra llena
+    JMP _BA_OK
 _BA_POS:
+    CMP EAX, EBX
+    JL _BA_CALC
+    MOV EAX, 40          ; |valor| >= escalaMax -> evita overflow en IMUL
+    JMP _BA_OK
+_BA_CALC:
     IMUL EAX, 40
     CDQ
-    MOV EBX, [EBP+20]
-    CMP EBX, 0
-    JG _BA_DIV
-    MOV EBX, 100
-_BA_DIV:
     IDIV EBX
-    CMP EAX, 40
-    JLE _BA_MIN
-    MOV EAX, 40
-_BA_MIN:
     CMP EAX, 0
     JNE _BA_OK
     CMP dword [EBP+8], 0

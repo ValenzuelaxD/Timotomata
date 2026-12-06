@@ -84,8 +84,10 @@ public final class VerificadorOptimizacion {
 
             probados++;
             TablaCuadruplos orig = new GeneradorCuadruplos().generar(prog);
+            List<String> nombresUsuario = prog.simbolos.todos().stream()
+                .map(timotomata.simbolos.Simbolo::nombre).toList();
             ResultadoOptimizacion res = new OptimizadorCuadruplos()
-                .optimizar(orig, prog.actuadores);
+                .optimizar(orig, prog.actuadores, nombresUsuario);
 
             List<String> problemas = new ArrayList<>();
             verificarEstructura(res, problemas);

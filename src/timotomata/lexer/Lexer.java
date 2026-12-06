@@ -189,6 +189,10 @@ public class Lexer {
     // ---- 7. SIMULADOR DEL AFD 
     
     public List<Token> escanear() {
+        // Ignorar BOM UTF-8 (U+FEFF) al inicio del archivo si existe
+        if (actual == 0 && !fin() && ver() == '\uFEFF') {
+            avanzar();
+        }
         while (!fin()) {
             int inicio = actual;
             int inicioLinea = linea;
@@ -303,14 +307,6 @@ public class Lexer {
                 }
                 columna = inicioColumna + 1;
                 actual = inicio + 1;
-            }
-        }
-
-        //  Mostrar errores acumulados 
-        if (!erroresLexicos.isEmpty()) {
-            System.out.println("\n===== ERRORES LÉXICOS =====");
-            for (String err : erroresLexicos) {
-                System.out.println(err);
             }
         }
 
