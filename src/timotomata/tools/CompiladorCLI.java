@@ -12,6 +12,7 @@ import java.util.Set;
 import timotomata.intermedio.Cuadruplo;
 import timotomata.intermedio.GeneradorCuadruplos;
 import timotomata.intermedio.TablaCuadruplos;
+import timotomata.objeto.GeneradorCodigoObjeto;
 import timotomata.optimizacion.OptimizadorCuadruplos;
 import timotomata.optimizacion.ResultadoOptimizacion;
 import timotomata.lexer.Lexer;
@@ -51,16 +52,18 @@ import timotomata.simbolos.Simbolo;
 public final class CompiladorCLI {
 
     private static boolean verbose = false;
+    private static boolean generarObjeto = false;
 
     public static void main(String[] args) throws IOException {
         if (args.length == 0) {
-            System.err.println("uso: CompiladorCLI [-v] <archivo.txt> [mas archivos...]");
+            System.err.println("uso: CompiladorCLI [-v] [--objeto] <archivo.txt> [mas archivos...]");
             System.exit(2);
         }
 
         List<Path> archivos = new ArrayList<>();
         for (String a : args) {
             if (a.equals("-v") || a.equals("--verbose")) verbose = true;
+            else if (a.equals("--objeto")) generarObjeto = true;
             else archivos.add(Path.of(a));
         }
 
@@ -118,8 +121,26 @@ public final class CompiladorCLI {
             volcar(programa, erroresLexicos.isEmpty() && erroresSemanticos.isEmpty());
         }
 
-        return erroresLexicos.isEmpty() && erroresSintacticos.isEmpty()
+        boolean limpio = erroresLexicos.isEmpty() && erroresSintacticos.isEmpty()
             && erroresSemanticos.isEmpty();
+
+        if (generarObjeto && limpio) {
+            TablaCuadruplos cuadruplos = new GeneradorCuadruplos().generar(programa);
+            ResultadoOptimizacion opt = new OptimizadorCuadruplos()
+                .optimizar(cuadruplos, programa.actuadores);
+            String nombre = ruta.getFileName().toString();
+            int punto = nombre.lastIndexOf('.');
+            String base = punto > 0 ? nombre.substring(0, punto) : nombre;
+            Path dir = ruta.getParent() != null
+                ? ruta.getParent().resolve("codigo_objeto") : Path.of("codigo_objeto");
+            Files.createDirectories(dir);
+            Path salida = dir.resolve(base + ".asm");
+            String asm = new GeneradorCodigoObjeto().generar(programa, opt.optimizada, nombre);
+            Files.writeString(salida, asm, StandardCharsets.UTF_8);
+            System.out.println("  [OBJ] Generado: " + salida.toAbsolutePath());
+        }
+
+        return limpio;
     }
 
     private static void volcar(Programa programa, boolean sinErrores) {
