@@ -236,7 +236,7 @@ public class AppController {
     public AppController() {
         crearUI();
         configurarDebounce();
-        cargarEjemploPorDefecto();
+        setTextoConRelleno("");
     }
 
     public BorderPane getRoot() { return root; }
@@ -3354,66 +3354,6 @@ public class AppController {
             + "Análisis léxico, sintáctico, semántico, AST y cuádruplos en tiempo real.");
         estilizarDialogo(alerta);
         alerta.showAndWait();
-    }
-
-    private void cargarEjemploPorDefecto() {
-        setTextoConRelleno(
-            "// Entradas fisicas: cada sensor declara su magnitud.\n"
-            + "sensor voltaje     : ELECTRICO;\n"
-            + "sensor temperatura : TERMICO;\n"
-            + "\n"
-            + "// Salidas del controlador: se activan desde las reglas.\n"
-            + "actuador ventilador;\n"
-            + "actuador alarma;\n"
-            + "actuador nivel_pwm;\n"
-            + "\n"
-            + "// Reloj de muestreo (segundos por tick) y umbrales de referencia.\n"
-            + "muestreo = 0.01;\n"
-            + "\n"
-            + "umbral voltaje_max : ELECTRICO = 220;\n"
-            + "umbral voltaje_min : ELECTRICO = 100;\n"
-            + "umbral temp_max    : TERMICO   = 80;\n"
-            + "umbral temp_min    : TERMICO   = 0;\n"
-            + "\n"
-            + "// Estado inicial de la maquina.\n"
-            + "estado = NORMAL;\n"
-            + "\n"
-            + "// Senales derivadas calculadas en cada tick.\n"
-            + "calcular(PROMEDIO(CON=voltaje, VENTANA=10), voltaje_prom);\n"
-            + "calcular(MAXIMO(CON=temperatura, VENTANA=20), temp_maximo);\n"
-            + "\n"
-            + "// Logica estructurada con bloques, decisiones anidadas y actuadores.\n"
-            + "si voltaje >= voltaje_max entonces {\n"
-            + "    calcular(voltaje - voltaje_max, exceso);\n"
-            + "\n"
-            + "    si temperatura > temp_max y exceso > 10 entonces {\n"
-            + "        estado = INESTABLE;\n"
-            + "        ventilador = 1;\n"
-            + "        alarma = 1;\n"
-            + "        nivel_pwm = exceso * 2;\n"
-            + "    } sino {\n"
-            + "        estado = PICO;\n"
-            + "        ventilador = 1;\n"
-            + "        alarma = 1;\n"
-            + "        nivel_pwm = exceso;\n"
-            + "    }\n"
-            + "} sino si voltaje <= voltaje_min o temperatura < temp_min entonces {\n"
-            + "    estado = CAIDA;\n"
-            + "    ventilador = 0;\n"
-            + "    alarma = 1;\n"
-            + "    nivel_pwm = 0;\n"
-            + "} sino si voltaje_prom >= voltaje_max o temp_maximo > temp_max entonces {\n"
-            + "    estado = INESTABLE;\n"
-            + "    ventilador = 1;\n"
-            + "    alarma = 0;\n"
-            + "    nivel_pwm = 50;\n"
-            + "} sino {\n"
-            + "    estado = NORMAL;\n"
-            + "    ventilador = 0;\n"
-            + "    alarma = 0;\n"
-            + "    nivel_pwm = 0;\n"
-            + "}\n"
-        );
     }
 
     // =============================================================
