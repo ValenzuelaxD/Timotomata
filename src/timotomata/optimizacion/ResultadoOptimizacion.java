@@ -7,16 +7,17 @@ import timotomata.intermedio.Cuadruplo;
 import timotomata.intermedio.TablaCuadruplos;
 
 /**
- * Resultado inmutable producido por {@link OptimizadorCuadruplos} al optimizar
- * una {@link TablaCuadruplos}. Conserva la tabla original, la optimizada, las
- * métricas comparativas (antes vs. después) y el conteo por técnica aplicada.
+ * Resultado de optimizar una {@link TablaCuadruplos}, junto con las métricas
+ * comparativas (antes vs. después) y el conteo por técnica aplicada.
  */
 public final class ResultadoOptimizacion {
 
-    // Tablas y métricas comparativas antes vs. después de optimizar
+    // Tabla de cuádruplos de entrada (sin tocar) y su versión optimizada.
+    // Se guardan las dos para poder comparar "antes vs. después".
     public final TablaCuadruplos original;
     public final TablaCuadruplos optimizada;
 
+    // Métricas de tamaño: se calculan una sola vez en el constructor.
     public final int cuadruplosAntes;
     public final int cuadruplosDespues;
     public final int temporalesAntes;
@@ -25,9 +26,10 @@ public final class ResultadoOptimizacion {
     public final int saltosDespues;
     public final int etiquetasAntes;
     public final int etiquetasDespues;
+    // Número de pasadas que necesitó el ciclo hasta llegar al punto fijo.
     public final int pasadas;
 
-    // Contadores de transformaciones aplicadas por técnica
+    // Cuántas veces se aplicó cada técnica (contadores que trae el optimizador).
     public final int propagacionConstantes;
     public final int plegadoConstantes;
     public final int simplificacionAlgebraica;
@@ -38,7 +40,8 @@ public final class ResultadoOptimizacion {
     public final int mirillaFusiones;
     public final int codigoMuerto;
 
-    /** Construye el resumen inmutable calculando métricas sobre las {@link TablaCuadruplos} antes y después. */
+    // Construye el resultado y deriva de las tablas todas las métricas de tamaño
+    // (cuádruplos, temporales, saltos y etiquetas antes/después).
     public ResultadoOptimizacion(
             TablaCuadruplos original,
             TablaCuadruplos optimizada,
@@ -52,7 +55,6 @@ public final class ResultadoOptimizacion {
             int mirillaSaltos,
             int mirillaFusiones,
             int codigoMuerto) {
-        // Guarda tablas y calcula conteos comparativos de cuádruplos, temporales, saltos y etiquetas
         this.original = original;
         this.optimizada = optimizada;
         this.pasadas = pasadas;
@@ -66,7 +68,6 @@ public final class ResultadoOptimizacion {
         this.etiquetasAntes = contarEtiquetas(original);
         this.etiquetasDespues = contarEtiquetas(optimizada);
 
-        // Registra el desglose de transformaciones aplicadas por técnica
         this.propagacionConstantes = propagacionConstantes;
         this.plegadoConstantes = plegadoConstantes;
         this.simplificacionAlgebraica = simplificacionAlgebraica;
@@ -90,14 +91,18 @@ public final class ResultadoOptimizacion {
         return ((temporalesAntes - temporalesDespues) * 100.0) / temporalesAntes;
     }
 
-    /** Total de transformaciones individuales aplicadas. */
+    /** Total de transformaciones individuales aplicadas (suma de contadores). */
     public int totalTransformaciones() {
         return propagacionConstantes + plegadoConstantes + simplificacionAlgebraica
             + reduccionFuerza + subexpresionesComunes + propagacionCopias
             + mirillaSaltos + mirillaFusiones + codigoMuerto;
     }
 
-    /** Desglose ordenado de las técnicas que aplicaron al menos una vez. */
+    /**
+     * Desglose ordenado de las técnicas que aplicaron al menos una vez.
+     * Devuelve un mapa "nombre legible" -> "veces aplicada", pensado para mostrar
+     * en la CLI o en la GUI. Sólo incluye las que tienen cuenta > 0.
+     */
     public Map<String, Integer> desgloseTecnicas() {
         Map<String, Integer> mapa = new LinkedHashMap<>();
         agregarSiPositivo(mapa, "Mirilla (saltos)", mirillaSaltos);
@@ -112,12 +117,12 @@ public final class ResultadoOptimizacion {
         return mapa;
     }
 
-    /** Registra la técnica en el mapa de desglose solo si aplicó al menos una vez. */
+    // Añade una entrada al mapa sólo si la técnica se aplicó (n > 0).
     private static void agregarSiPositivo(Map<String, Integer> mapa, String nombre, int n) {
         if (n > 0) mapa.put(nombre, n);
     }
 
-    /** Cuenta los temporales distintos referenciados en una {@link TablaCuadruplos}. */
+    // Cuenta temporales distintos (símbolos "tN") presentes en la tabla.
     private static int contarTemporales(TablaCuadruplos tabla) {
         java.util.Set<String> temps = new java.util.HashSet<>();
         for (Cuadruplo c : tabla.cuadruplos()) {
@@ -128,7 +133,7 @@ public final class ResultadoOptimizacion {
         return temps.size();
     }
 
-    /** Cuenta las instrucciones de salto ({@code GOTO}, {@code JT}, {@code JF}) en la tabla. */
+    // Cuenta los cuádruplos de salto (GOTO/JT/JF).
     private static int contarSaltos(TablaCuadruplos tabla) {
         int n = 0;
         for (Cuadruplo c : tabla.cuadruplos()) {
@@ -137,7 +142,7 @@ public final class ResultadoOptimizacion {
         return n;
     }
 
-    /** Cuenta las declaraciones de etiqueta ({@code LABEL}) en la tabla. */
+    // Cuenta las etiquetas (LABEL) de la tabla.
     private static int contarEtiquetas(TablaCuadruplos tabla) {
         int n = 0;
         for (Cuadruplo c : tabla.cuadruplos()) {
@@ -146,7 +151,7 @@ public final class ResultadoOptimizacion {
         return n;
     }
 
-    /** Indica si el símbolo sigue el formato de temporal generado ({@code t<n>}). */
+    // ¿La cadena tiene el formato de un temporal "t" + dígitos?
     static boolean esTemporal(String s) {
         if (s == null || s.length() < 2 || s.charAt(0) != 't') return false;
         for (int i = 1; i < s.length(); i++) {

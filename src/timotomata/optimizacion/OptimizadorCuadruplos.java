@@ -13,32 +13,51 @@ import timotomata.intermedio.Cuadruplo;
 import timotomata.intermedio.TablaCuadruplos;
 
 /**
- * Optimizador iterativo de código intermedio sobre tablas de cuádruplos.
- * Recibe una {@link TablaCuadruplos} generada por {@code GeneradorCuadruplos}, aplica
- * optimizaciones locales, globales y de mirilla hasta punto fijo sin mutar la entrada,
- * y devuelve un {@link ResultadoOptimizacion} con la tabla optimizada y sus métricas.
+ * Optimizador de código intermedio sobre tablas de cuádruplos.
+ *
+ * En palabras simples: recibe la lista de cuádruplos que generó el compilador,
+ * la copia, le aplica varias limpiezas (como quitar cuentas innecesarias),
+ * repite esas limpiezas hasta que ya no cambie nada, y devuelve el resultado
+ * con las métricas. La tabla original NUNCA se modifica.
+ *
+ * Orden de las limpiezas en cada vuelta:
+ *   1) propagar constantes  2) plegar constantes  3) simplificar álgebra
+ *   4) reducir fuerza       5) mirilla            6) subexpresiones comunes
+ *   7) propagar copias      8) eliminar código muerto
  */
 public final class OptimizadorCuadruplos {
 
-    // Constantes de control de pasadas y clasificación de operadores
+    // ---------- Constantes de control ----------
+
+    // Si en 12 vueltas no se estabiliza, se corta para no quedar en un ciclo infinito.
     private static final int MAX_PASADAS = 12;
+
+    // Nombres que SIEMPRE deben sobrevivir aunque nadie los lea.
     private static final String ESTADO = "estado";
     private static final String MUESTREO = "muestreo";
 
+    // Operadores que controlan el flujo del programa (no calculan valores).
     private static final Set<String> OPS_CONTROL = Set.of("LABEL", "GOTO", "JT", "JF");
+
+    // Operadores "puros": si se repiten con los mismos datos, se puede reutilizar el resultado.
     private static final Set<String> OPS_PURAS_CSE = Set.of(
         "+", "-", "*", "/", "NEG", "ABS",
         ">", "<", ">=", "<=", "==", "!=",
         "AND", "OR", "NOT", "SUMA"
     );
+
+    // Operadores donde el orden de los operandos da igual (a+b = b+a).
     private static final Set<String> OPS_CONMUTATIVAS = Set.of(
         "+", "*", "==", "!=", "AND", "OR", "SUMA"
     );
 
-    // Estado de protección de símbolos y contadores de métricas por técnica
+    // ---------- Estado de protección ----------
+
+    // Símbolos que no se pueden borrar ni usar como temporales.
     private Set<String> salidasProtegidas = Set.of(ESTADO, MUESTREO);
     private Set<String> simbolosUsuario = Set.of();
 
+    // ---------- Contadores de cuántas veces se aplicó cada técnica ----------
     private int cPropagacionCte;
     private int cPlegadoCte;
     private int cSimplificacionAlg;
@@ -49,14 +68,18 @@ public final class OptimizadorCuadruplos {
     private int cMirillaFusiones;
     private int cCodigoMuerto;
 
-    /** Optimiza la tabla recibida y devuelve el resultado con sus métricas. */
+    // ==========================================================
+    //  API PÚBLICA
+    // ==========================================================
+
+    /** Versión simple: optimiza sin protecciones extra. */
     public ResultadoOptimizacion optimizar(TablaCuadruplos original) {
         return optimizar(original, Set.of(), Set.of());
     }
 
     /**
-     * Optimiza la tabla recibida protegiendo como salidas vivas adicionales los
-     * nombres indicados (por ejemplo, los {@code actuador} declarados).
+     * Optimiza protegiendo ciertos nombres como "salidas vivas"
+     * (por ejemplo, los actuadores declarados por el usuario).
      */
     public ResultadoOptimizacion optimizar(
             TablaCuadruplos original, Collection<String> salidasVivas) {
@@ -64,15 +87,15 @@ public final class OptimizadorCuadruplos {
     }
 
     /**
-     * Optimiza la tabla protegiendo salidas vivas y evitando tratar símbolos
-     * declarados por el usuario (por ejemplo, un sensor llamado {@code t0})
-     * como temporales del compilador.
+     * Optimiza protegiendo salidas vivas y evitando tratar nombres del usuario
+     * (por ejemplo, un sensor llamado "t0") como temporales del compilador.
      */
     public ResultadoOptimizacion optimizar(
             TablaCuadruplos original,
             Collection<String> salidasVivas,
             Collection<String> nombresUsuario) {
-        // Configura salidas protegidas y símbolos de usuario que no deben eliminarse ni renombrarse
+
+        // 1) Armar el conjunto de símbolos que no se pueden borrar.
         Set<String> protegidas = new HashSet<>();
         protegidas.add(ESTADO);
         protegidas.add(MUESTREO);
@@ -81,13 +104,15 @@ public final class OptimizadorCuadruplos {
         }
         this.salidasProtegidas = protegidas;
 
+        // 2) Símbolos del usuario: se suman a los protegidos porque tampoco
+        //    deben renombrarse como si fueran temporales.
         Set<String> usuario = new HashSet<>(protegidas);
         if (nombresUsuario != null) {
             usuario.addAll(nombresUsuario);
         }
         this.simbolosUsuario = usuario;
 
-        // Reinicia contadores de métricas para esta ejecución
+        // 3) Reiniciar los contadores de esta ejecución.
         cPropagacionCte = 0;
         cPlegadoCte = 0;
         cSimplificacionAlg = 0;
@@ -98,19 +123,22 @@ public final class OptimizadorCuadruplos {
         cMirillaFusiones = 0;
         cCodigoMuerto = 0;
 
-        // Retorna rápido si la entrada está vacía o copia los cuádruplos a una lista mutable
+        // 4) Si la tabla está vacía (o es null), devolver un resultado vacío.
         if (original == null || original.size() == 0) {
             TablaCuadruplos vacia = original == null ? new TablaCuadruplos() : original;
             return new ResultadoOptimizacion(vacia, new TablaCuadruplos(), 0,
                 0, 0, 0, 0, 0, 0, 0, 0, 0);
         }
 
+        // 5) Copiar los cuádruplos a una lista mutable.
+        //    Se usa "Inst" porque los Cuadruplos de la tabla son inmutables.
         List<Inst> lista = new ArrayList<>(original.size());
         for (Cuadruplo c : original.cuadruplos()) {
             lista.add(new Inst(c.op, c.arg1, c.arg2, c.resultado, c.linea));
         }
 
-        // Aplica todas las pasadas en ciclo hasta punto fijo o alcanzar MAX_PASADAS
+        // 6) Repetir todas las limpiezas hasta que ninguna cambie nada.
+        //    "cambio" es verdadero si al menos una pasada modificó algo.
         int pasadas = 0;
         boolean cambio = true;
         while (cambio && pasadas < MAX_PASADAS) {
@@ -126,14 +154,16 @@ public final class OptimizadorCuadruplos {
             cambio |= eliminarCodigoMuerto(lista);
         }
 
-        // Renumera temporales/etiquetas sobrevivientes y reconstruye la tabla inmutable de salida
+        // 7) Renumerar temporales y etiquetas para que queden ordenados (t0, t1... L1, L2...).
         renombrarTemporalesYEtiquetas(lista);
 
+        // 8) Convertir la lista mutable de vuelta a una TablaCuadruplos nueva.
         TablaCuadruplos optimizada = new TablaCuadruplos();
         for (Inst inst : lista) {
             optimizada.emitir(inst.op, inst.arg1, inst.arg2, inst.res, inst.linea);
         }
 
+        // 9) Empaquetar todo en el resultado con las métricas.
         return new ResultadoOptimizacion(
             original,
             optimizada,
@@ -150,9 +180,14 @@ public final class OptimizadorCuadruplos {
         );
     }
 
-    /** Propaga constantes globales del prólogo y locales por bloque básico. */
+    // ==========================================================
+    //  1) PROPAGACIÓN DE CONSTANTES
+    //  Reemplaza "x" por su valor constante cuando se sabe de antemano.
+    // ==========================================================
     private boolean propagarConstantes(List<Inst> lista) {
-        // Cuenta escrituras por símbolo para detectar constantes únicas del prólogo
+
+        // a) Contar cuántas veces se escribe cada símbolo.
+        //    Si se escribe UNA sola vez en el prólogo, es una constante del programa.
         Map<String, Integer> escrituras = new HashMap<>();
         for (Inst i : lista) {
             if (!OPS_CONTROL.contains(i.op) && i.res != null) {
@@ -160,13 +195,19 @@ public final class OptimizadorCuadruplos {
             }
         }
 
+        // globales: constantes que aplican en todo el programa.
+        // locales : constantes que solo valen dentro del bloque actual.
         Map<String, String> globales = new HashMap<>();
         Map<String, String> locales = new HashMap<>();
         boolean enPrologo = true;
         boolean cambio = false;
 
-        // Propaga en control de flujo y reinicia constantes locales al entrar a cada LABEL
         for (Inst i : lista) {
+
+            // b) Si es una instrucción de control:
+            //    - al salir del prólogo ya no se guardan constantes globales nuevas
+            //    - al llegar a un LABEL empieza un bloque nuevo (se borran las locales)
+            //    - en JT/JF se puede reemplazar la condición por su valor constante
             if (OPS_CONTROL.contains(i.op)) {
                 enPrologo = false;
                 if ("LABEL".equals(i.op)) {
@@ -184,7 +225,8 @@ public final class OptimizadorCuadruplos {
                 continue;
             }
 
-            // Sustituye operandos arg1 y arg2 por su valor constante conocido
+            // c) Reemplazar los operandos por su valor constante, si se conoce.
+            //    Primero busca en las locales y si no está, en las globales.
             if (i.arg1 != null) {
                 String val = locales.getOrDefault(i.arg1, globales.get(i.arg1));
                 if (val != null) {
@@ -202,12 +244,16 @@ public final class OptimizadorCuadruplos {
                 }
             }
 
-            // Actualiza o invalida el registro de constantes tras escribir el destino
+            // d) Después de escribir en "res", actualizar lo que sabemos:
+            //    - se olvida cualquier constante anterior de ese símbolo
+            //    - si es una asignación "res = numero", se registra como constante
             if (i.res != null) {
                 locales.remove(i.res);
                 if ("=".equals(i.op) && i.arg1 != null
                         && !salidasProtegidas.contains(i.res)
                         && esNumero(i.arg1)) {
+                    // Si se escribe una sola vez antes de cualquier LABEL,
+                    // se considera constante global; si no, constante local.
                     if (enPrologo && escrituras.getOrDefault(i.res, 0) == 1) {
                         globales.put(i.res, i.arg1);
                     } else {
@@ -219,13 +265,19 @@ public final class OptimizadorCuadruplos {
         return cambio;
     }
 
-    /** Evalúa en tiempo de compilación saltos y operaciones con literales numéricos. */
+    // ==========================================================
+    //  2) PLEGADO DE CONSTANTES
+    //  Calcula en compilación las cuentas que ya tienen números.
+    //  Ejemplo: 3 * 4  ->  12
+    // ==========================================================
     private boolean plegarConstantes(List<Inst> lista) {
         boolean cambio = false;
         for (int idx = 0; idx < lista.size(); idx++) {
             Inst i = lista.get(idx);
 
-            // Pliega saltos condicionales con condición constante a GOTO o los elimina
+            // a) Salto condicional con condición constante:
+            //    - si siempre salta   -> se vuelve GOTO
+            //    - si nunca salta     -> se borra la instrucción
             if (("JT".equals(i.op) || "JF".equals(i.op)) && esNumero(i.arg1)) {
                 boolean verdadero = parseNumero(i.arg1) != 0.0;
                 boolean salta = "JT".equals(i.op) ? verdadero : !verdadero;
@@ -242,7 +294,7 @@ public final class OptimizadorCuadruplos {
                 continue;
             }
 
-            // Pliega operadores unarios (NEG, ABS, NOT) sobre literales
+            // b) Operador unario con número: NEG, ABS o NOT.
             if (("NEG".equals(i.op) || "ABS".equals(i.op) || "NOT".equals(i.op))
                     && esNumero(i.arg1)) {
                 double a = parseNumero(i.arg1);
@@ -253,6 +305,7 @@ public final class OptimizadorCuadruplos {
                     default -> null;
                 };
                 if (valor != null) {
+                    // El resultado se guarda con una asignación simple.
                     i.op = "=";
                     i.arg1 = valor;
                     i.arg2 = null;
@@ -262,7 +315,7 @@ public final class OptimizadorCuadruplos {
                 continue;
             }
 
-            // Pliega operadores binarios aritméticos, relacionales y lógicos entre constantes
+            // c) Operador binario con dos números: se calcula el resultado ya mismo.
             if (esNumero(i.arg1) && esNumero(i.arg2)) {
                 double a = parseNumero(i.arg1);
                 double b = parseNumero(i.arg2);
@@ -270,6 +323,7 @@ public final class OptimizadorCuadruplos {
                     case "+", "SUMA" -> literal(a + b);
                     case "-" -> literal(a - b);
                     case "*" -> literal(a * b);
+                    // División entre cero no se toca: se devuelve null.
                     case "/" -> b != 0.0 ? literal(a / b) : null;
                     case ">" -> a > b ? "1" : "0";
                     case "<" -> a < b ? "1" : "0";
@@ -293,54 +347,77 @@ public final class OptimizadorCuadruplos {
         return cambio;
     }
 
-    /** Aplica identidades algebraicas y elimina dobles negaciones en el bloque. */
+    // ==========================================================
+    //  3) SIMPLIFICACIÓN ALGEBRAICA
+    //  Quita operaciones que no cambian el resultado:
+    //  x+0, x-0, x*1, x*0, x/1, x-x, AND/OR con 0 y 1, dobles negaciones.
+    // ==========================================================
     private boolean simplificarAlgebraicamente(List<Inst> lista) {
         boolean cambio = false;
+
+        // Recuerda la última definición de cada símbolo DENTRO del bloque actual.
         Map<String, Inst> definicionEnBloque = new HashMap<>();
 
         for (Inst i : lista) {
+
+            // Al empezar un bloque nuevo se olvida lo anterior.
             if ("LABEL".equals(i.op)) {
                 definicionEnBloque.clear();
                 continue;
             }
 
-            // Evalúa identidades aritméticas (+0, -0, x-x, *1, *0, /1)
+            // "reemplazo" guarda el símbolo/valor que sustituye la operación.
+            // Si queda null, la operación se deja como está.
             String reemplazo = null;
+
+            // a) Suma: x+0 = x  y  0+x = x
             if ("+".equals(i.op) || "SUMA".equals(i.op)) {
                 if (esCero(i.arg2)) reemplazo = i.arg1;
                 else if (esCero(i.arg1)) reemplazo = i.arg2;
-            } else if ("-".equals(i.op)) {
+            }
+            // b) Resta: x-0 = x  y  x-x = 0
+            else if ("-".equals(i.op)) {
                 if (esCero(i.arg2)) reemplazo = i.arg1;
                 else if (i.arg1 != null && i.arg1.equals(i.arg2)) reemplazo = "0";
-            } else if ("*".equals(i.op)) {
+            }
+            // c) Multiplicación: x*1 = x, 1*x = x, x*0 = 0
+            else if ("*".equals(i.op)) {
                 if (esUno(i.arg2)) reemplazo = i.arg1;
                 else if (esUno(i.arg1)) reemplazo = i.arg2;
                 else if (esCero(i.arg1) || esCero(i.arg2)) reemplazo = "0";
-            } else if ("/".equals(i.op)) {
+            }
+            // d) División: x/1 = x
+            else if ("/".equals(i.op)) {
                 if (esUno(i.arg2)) reemplazo = i.arg1;
             }
-            // Evalúa identidades lógicas (AND/OR con 0 y 1) y cancela dobles negaciones
+            // e) AND: x AND 1 = x, 1 AND x = x, x AND 0 = 0
             else if ("AND".equals(i.op)) {
                 if (esUno(i.arg2)) reemplazo = i.arg1;
                 else if (esUno(i.arg1)) reemplazo = i.arg2;
                 else if (esCero(i.arg1) || esCero(i.arg2)) reemplazo = "0";
-            } else if ("OR".equals(i.op)) {
+            }
+            // f) OR: x OR 0 = x, 0 OR x = x, x OR 1 = 1
+            else if ("OR".equals(i.op)) {
                 if (esCero(i.arg2)) reemplazo = i.arg1;
                 else if (esCero(i.arg1)) reemplazo = i.arg2;
                 else if (esUno(i.arg1) || esUno(i.arg2)) reemplazo = "1";
-            } else if ("NOT".equals(i.op) && i.arg1 != null) {
+            }
+            // g) Doble NOT: NOT(NOT x) = x
+            else if ("NOT".equals(i.op) && i.arg1 != null) {
                 Inst prev = definicionEnBloque.get(i.arg1);
                 if (prev != null && "NOT".equals(prev.op)) {
                     reemplazo = prev.arg1;
                 }
-            } else if ("NEG".equals(i.op) && i.arg1 != null) {
+            }
+            // h) Doble negación: NEG(NEG x) = x
+            else if ("NEG".equals(i.op) && i.arg1 != null) {
                 Inst prev = definicionEnBloque.get(i.arg1);
                 if (prev != null && "NEG".equals(prev.op)) {
                     reemplazo = prev.arg1;
                 }
             }
 
-            // Aplica el reemplazo encontrado y actualiza las definiciones vivas del bloque
+            // Si se encontró una simplificación, se cambia por "res = reemplazo".
             if (reemplazo != null) {
                 i.op = "=";
                 i.arg1 = reemplazo;
@@ -349,10 +426,13 @@ public final class OptimizadorCuadruplos {
                 cambio = true;
             }
 
+            // Actualizar las definiciones del bloque:
+            // si el símbolo se reescribió, las definiciones viejas que lo usaban ya no valen.
             if (!OPS_CONTROL.contains(i.op) && i.res != null) {
                 String escrito = i.res;
                 definicionEnBloque.entrySet().removeIf(e ->
                     escrito.equals(e.getValue().arg1) || escrito.equals(e.getValue().arg2));
+                // No guardar si la instrucción se define a sí misma (x = x + 1).
                 if (!escrito.equals(i.arg1) && !escrito.equals(i.arg2)) {
                     definicionEnBloque.put(escrito, i);
                 }
@@ -361,11 +441,16 @@ public final class OptimizadorCuadruplos {
         return cambio;
     }
 
-    /** Sustituye multiplicaciones por 2 y divisiones por potencias de 2 por operaciones más baratas. */
+    // ==========================================================
+    //  4) REDUCCIÓN DE FUERZA
+    //  Cambia operaciones "caras" por otras más baratas.
+    // ==========================================================
     private boolean reducirFuerza(List<Inst> lista) {
         boolean cambio = false;
         for (Inst i : lista) {
-            // Convierte x * 2 o 2 * x en x + x
+
+            // a) Multiplicar por 2 = sumar el valor consigo mismo.
+            //    x*2 -> x+x   y   2*x -> x+x
             if ("*".equals(i.op)) {
                 if (esValor(i.arg2, 2.0) && !esNumero(i.arg1)) {
                     i.op = "+";
@@ -379,7 +464,8 @@ public final class OptimizadorCuadruplos {
                     cambio = true;
                 }
             }
-            // Convierte divisiones por 2, 4 u 8 en multiplicación por su recíproco exacto
+            // b) Dividir entre 2, 4 u 8 = multiplicar por 0.5, 0.25 o 0.125.
+            //    (Solo si el divisor es exacto y el dividendo no es número.)
             else if ("/".equals(i.op) && !esNumero(i.arg1) && esNumero(i.arg2)) {
                 double d = parseNumero(i.arg2);
                 if (d == 2.0 || d == 4.0 || d == 8.0) {
@@ -393,46 +479,61 @@ public final class OptimizadorCuadruplos {
         return cambio;
     }
 
-    /** Reutiliza resultados de expresiones puras ya calculadas en el bloque usando {@link ExprKey}. */
+    // ==========================================================
+    //  6) ELIMINACIÓN DE SUBEXPRESIONES COMUNES (CSE)
+    //  Si una misma cuenta ya se hizo en el bloque, se reutiliza
+    //  su resultado en vez de calcularla otra vez.
+    // ==========================================================
     private boolean eliminarSubexpresionesComunes(List<Inst> lista) {
         boolean cambio = false;
+
+        // Mapa: "expresión" -> "símbolo donde quedó el resultado".
         Map<ExprKey, String> disponibles = new HashMap<>();
 
         for (Inst i : lista) {
+
+            // Cada bloque empieza limpio.
             if ("LABEL".equals(i.op)) {
                 disponibles.clear();
                 continue;
             }
+            // Las instrucciones de control no calculan nada: se ignoran.
             if (OPS_CONTROL.contains(i.op)) {
                 continue;
             }
 
-            // Reutiliza una expresión pura ya disponible o la registra invalidando dependientes
             String escrito = i.res;
+
+            // Solo se reutilizan operadores puros (sumas, comparaciones, etc.).
             if (OPS_PURAS_CSE.contains(i.op) && escrito != null) {
                 ExprKey clave = ExprKey.crear(i.op, i.arg1, i.arg2);
                 String existente = disponibles.get(clave);
+
                 if (existente != null && !existente.equals(escrito)) {
+                    // Ya existía la misma cuenta: se reemplaza por "escrito = existente".
                     i.op = "=";
                     i.arg1 = existente;
                     i.arg2 = null;
                     cSubexprComunes++;
                     cambio = true;
+                    // Al reescribir "escrito" se invalidan las expresiones que lo usaban.
                     disponibles.entrySet().removeIf(e ->
                         escrito.equals(e.getKey().a)
                         || escrito.equals(e.getKey().b)
                         || escrito.equals(e.getValue()));
                 } else {
+                    // No existía: se invalida lo que dependía de "escrito" y se registra la nueva.
                     disponibles.entrySet().removeIf(e ->
                         escrito.equals(e.getKey().a)
                         || escrito.equals(e.getKey().b)
                         || escrito.equals(e.getValue()));
-                    // No registrar si sobrescribe uno de sus propios operandos (p. ej. x = x + 1)
+                    // No registrar si sobrescribe uno de sus propios operandos (x = x + 1).
                     if (!escrito.equals(i.arg1) && !escrito.equals(i.arg2)) {
                         disponibles.put(clave, escrito);
                     }
                 }
             } else if (escrito != null) {
+                // Cualquier otra escritura invalida las expresiones que usaban ese símbolo.
                 disponibles.entrySet().removeIf(e ->
                     escrito.equals(e.getKey().a)
                     || escrito.equals(e.getKey().b)
@@ -442,17 +543,25 @@ public final class OptimizadorCuadruplos {
         return cambio;
     }
 
-    /** Reemplaza usos de temporales copiados por su operando original dentro del bloque. */
+    // ==========================================================
+    //  7) PROPAGACIÓN DE COPIAS
+    //  Si "t1 = x", se usa directamente "x" en lugar de "t1".
+    // ==========================================================
     private boolean propagarCopias(List<Inst> lista) {
+
+        // Mapa: temporal copiado -> símbolo original.
         Map<String, String> copias = new HashMap<>();
         boolean cambio = false;
 
-        // Reinicia copias en LABEL y propaga en condiciones de saltos JT/JF
         for (Inst i : lista) {
+
+            // Cada bloque empieza sin copias conocidas.
             if ("LABEL".equals(i.op)) {
                 copias.clear();
                 continue;
             }
+
+            // En un salto, también se puede reemplazar la condición copiada.
             if (OPS_CONTROL.contains(i.op)) {
                 if (("JT".equals(i.op) || "JF".equals(i.op))
                         && i.arg1 != null && copias.containsKey(i.arg1)) {
@@ -463,7 +572,7 @@ public final class OptimizadorCuadruplos {
                 continue;
             }
 
-            // Sustituye operandos que referencian temporales copiados
+            // Sustituir operandos que sean copias por su valor original.
             if (i.arg1 != null && copias.containsKey(i.arg1)) {
                 i.arg1 = copias.get(i.arg1);
                 cPropagacionCopias++;
@@ -475,11 +584,13 @@ public final class OptimizadorCuadruplos {
                 cambio = true;
             }
 
-            // Invalida copias afectadas por la escritura y registra nuevas copias seguras
+            // Después de escribir "res", las copias que lo usaban ya no son válidas.
             if (i.res != null) {
                 String escrito = i.res;
                 copias.entrySet().removeIf(e ->
                     escrito.equals(e.getKey()) || escrito.equals(e.getValue()));
+
+                // Registrar una nueva copia SOLO si el destino es un temporal seguro.
                 if ("=".equals(i.op) && esTemporalSeguro(escrito)
                         && i.arg1 != null && !escrito.equals(i.arg1)
                         && !salidasProtegidas.contains(i.arg1)) {
@@ -490,11 +601,16 @@ public final class OptimizadorCuadruplos {
         return cambio;
     }
 
-    /** Aplica optimizaciones de mirilla sobre saltos, etiquetas y fusiones de temporales. */
+    // ==========================================================
+    //  5) OPTIMIZACIÓN DE MIRILLA (peephole)
+    //  Mira instrucciones vecinas y las combina o quita si sobran.
+    // ==========================================================
     private boolean optimizarMirilla(List<Inst> lista) {
         boolean cambio = false;
 
-        // Invierte salto condicional sobre GOTO: (JT/JF c L1) ; (GOTO L2) ; (LABEL L1) -> (JF/JT c L2)
+        // a) Invertir un salto condicional seguido de GOTO:
+        //    (JT/JF cond L1) (GOTO L2) (LABEL L1)
+        //    -> (JF/JT cond L2) (LABEL L1)
         for (int i = 0; i + 2 < lista.size(); i++) {
             Inst a = lista.get(i);
             Inst b = lista.get(i + 1);
@@ -511,7 +627,7 @@ public final class OptimizadorCuadruplos {
             }
         }
 
-        // Elimina saltos hacia la etiqueta inmediatamente siguiente
+        // b) Borrar un salto que va justamente a la etiqueta de la línea siguiente.
         for (int i = 0; i + 1 < lista.size(); i++) {
             Inst a = lista.get(i);
             Inst b = lista.get(i + 1);
@@ -525,7 +641,8 @@ public final class OptimizadorCuadruplos {
             }
         }
 
-        // Redirige saltos a etiquetas trampolín (LABEL L1 ; GOTO L2)
+        // c) Saltar etiquetas "trampolín": (LABEL L1) (GOTO L2)
+        //    Los saltos que iban a L1 se redirigen directo a L2.
         Map<String, String> saltoDirecto = new HashMap<>();
         for (int i = 0; i + 1 < lista.size(); i++) {
             Inst a = lista.get(i);
@@ -546,7 +663,8 @@ public final class OptimizadorCuadruplos {
             }
         }
 
-        // Fusiona temporal de un solo uso con su asignación inmediata: (op, a, b, tN) ; (=, tN, dst)
+        // d) Fusionar un temporal que se usa UNA sola vez con la asignación siguiente:
+        //    (op, a, b, tN) ( = , tN, dst)  ->  (op, a, b, dst)
         Map<String, Integer> usos = contarUsos(lista);
         for (int i = 0; i + 1 < lista.size(); i++) {
             Inst a = lista.get(i);
@@ -564,7 +682,8 @@ public final class OptimizadorCuadruplos {
             }
         }
 
-        // Invierte relacional seguido de NOT: (rel, a, b, tN) ; (NOT, tN, dst) -> (invRel, a, b, dst)
+        // e) Fusionar comparación + NOT en la comparación contraria:
+        //    (a > b) luego NOT  ->  (a <= b)
         usos = contarUsos(lista);
         for (int i = 0; i + 1 < lista.size(); i++) {
             Inst a = lista.get(i);
@@ -584,7 +703,8 @@ public final class OptimizadorCuadruplos {
             }
         }
 
-        // Fusiona NOT con salto condicional: (NOT, x, tN) ; (JF/JT, tN, L) -> (JT/JF, x, L)
+        // f) Fusionar NOT + salto condicional:
+        //    (NOT x -> tN) (JF tN L)  ->  (JT x L)
         usos = contarUsos(lista);
         for (int i = 0; i + 1 < lista.size(); i++) {
             Inst a = lista.get(i);
@@ -603,14 +723,16 @@ public final class OptimizadorCuadruplos {
             }
         }
 
-        // Unifica etiquetas consecutivas priorizando conservar FIN
+        // g) Juntar dos etiquetas seguidas en una sola (salvo FIN, que se conserva).
         for (int i = 0; i + 1 < lista.size(); i++) {
             Inst a = lista.get(i);
             Inst b = lista.get(i + 1);
             if ("LABEL".equals(a.op) && "LABEL".equals(b.op)
                     && a.res != null && b.res != null && !a.res.equals(b.res)) {
+                // Se decide cuál etiqueta se borra y cuál queda.
                 String vieja = "FIN".equals(a.res) ? b.res : a.res;
                 String destino = "FIN".equals(a.res) ? a.res : b.res;
+                // Los saltos que iban a la etiqueta borrada apuntan a la que queda.
                 for (Inst inst : lista) {
                     if (("GOTO".equals(inst.op) || "JT".equals(inst.op) || "JF".equals(inst.op))
                             && vieja.equals(inst.res)) {
@@ -627,7 +749,7 @@ public final class OptimizadorCuadruplos {
         return cambio;
     }
 
-    /** Devuelve el operador relacional negado equivalente o {@code null} si no aplica. */
+    /** Devuelve el operador relacional con el sentido contrario (o null si no es relacional). */
     private static String invertirRelacional(String op) {
         if (op == null) return null;
         return switch (op) {
@@ -641,15 +763,20 @@ public final class OptimizadorCuadruplos {
         };
     }
 
-    /** Elimina código inalcanzable, etiquetas huérfanas y escrituras no leídas. */
+    // ==========================================================
+    //  8) ELIMINACIÓN DE CÓDIGO MUERTO
+    //  Quita lo que nunca se ejecuta y lo que nunca se usa.
+    // ==========================================================
     private boolean eliminarCodigoMuerto(List<Inst> lista) {
         boolean cambio = false;
 
-        // Descarta instrucciones inalcanzables después de GOTO hasta la siguiente LABEL
+        // a) Borrar instrucciones que están después de un GOTO sin etiqueta en medio:
+        //    nunca se pueden ejecutar.
         boolean inalcanzable = false;
         for (int i = 0; i < lista.size(); i++) {
             Inst inst = lista.get(i);
             if ("LABEL".equals(inst.op)) {
+                // Una etiqueta puede ser destino de un salto: vuelve a ser alcanzable.
                 inalcanzable = false;
                 continue;
             }
@@ -665,7 +792,7 @@ public final class OptimizadorCuadruplos {
             }
         }
 
-        // Elimina etiquetas huérfanas sin ningún salto entrante
+        // b) Borrar etiquetas a las que nadie salta.
         Set<String> etiquetasUsadas = new HashSet<>();
         for (Inst inst : lista) {
             if ("GOTO".equals(inst.op) || "JT".equals(inst.op) || "JF".equals(inst.op)) {
@@ -682,7 +809,8 @@ public final class OptimizadorCuadruplos {
             }
         }
 
-        // Elimina escrituras cuyo destino nunca se lee (respetando salidas protegidas)
+        // c) Borrar escrituras cuyo resultado nadie lee jamás
+        //    (nunca se tocan las salidas protegidas).
         Map<String, Integer> usos = contarUsos(lista);
         for (int i = lista.size() - 1; i >= 0; i--) {
             Inst inst = lista.get(i);
@@ -698,18 +826,24 @@ public final class OptimizadorCuadruplos {
         return cambio;
     }
 
-    /** Renumera consecutivamente temporales y etiquetas sobrevivientes sin colisionar con símbolos de usuario. */
+    // ==========================================================
+    //  RENUMERACIÓN FINAL
+    //  Deja los temporales como t0, t1... y las etiquetas como L1, L2...
+    //  sin pisar nombres del usuario.
+    // ==========================================================
     private void renombrarTemporalesYEtiquetas(List<Inst> lista) {
+        // Mapa: nombre viejo -> nombre nuevo.
         Map<String, String> mapaTemps = new LinkedHashMap<>();
         Map<String, String> mapaEtiqs = new LinkedHashMap<>();
         int nextT = 0;
         int nextL = 1;
 
-        // Primera pasada: asigna nombres consecutivos libres a temporales y etiquetas
+        // Primera pasada: asignar un nombre nuevo a cada temporal/etiqueta sobreviviente.
         for (Inst i : lista) {
             if (!OPS_CONTROL.contains(i.op) && esTemporalSeguro(i.res)
                     && !mapaTemps.containsKey(i.res)) {
                 String nuevo;
+                // Si el nombre "tN" ya lo usa el usuario, se salta al siguiente.
                 do {
                     nuevo = "t" + (nextT++);
                 } while (simbolosUsuario.contains(nuevo));
@@ -721,7 +855,7 @@ public final class OptimizadorCuadruplos {
             }
         }
 
-        // Segunda pasada: aplica el renombrado en operandos y destinos
+        // Segunda pasada: aplicar los nombres nuevos en todas las instrucciones.
         for (Inst i : lista) {
             if (i.arg1 != null && mapaTemps.containsKey(i.arg1)) {
                 i.arg1 = mapaTemps.get(i.arg1);
@@ -730,6 +864,7 @@ public final class OptimizadorCuadruplos {
                 i.arg2 = mapaTemps.get(i.arg2);
             }
             if (i.res != null) {
+                // Si es un salto, "res" es una etiqueta; si no, es un temporal.
                 if (OPS_CONTROL.contains(i.op) && mapaEtiqs.containsKey(i.res)) {
                     i.res = mapaEtiqs.get(i.res);
                 } else if (!OPS_CONTROL.contains(i.op) && mapaTemps.containsKey(i.res)) {
@@ -739,12 +874,15 @@ public final class OptimizadorCuadruplos {
         }
     }
 
-    /** Verifica con {@link ResultadoOptimizacion#esTemporal} que el símbolo sea un temporal y no de usuario. */
+    /**
+     * Un símbolo es "temporal seguro" si tiene forma de temporal (tN)
+     * Y no es un nombre que declaró el usuario.
+     */
     private boolean esTemporalSeguro(String s) {
         return ResultadoOptimizacion.esTemporal(s) && !simbolosUsuario.contains(s);
     }
 
-    /** Cuenta cuántas veces aparece cada símbolo como operando en la lista de instrucciones. */
+    /** Cuenta cuántas veces aparece cada símbolo como operando (arg1 o arg2). */
     private static Map<String, Integer> contarUsos(List<Inst> lista) {
         Map<String, Integer> usos = new HashMap<>();
         for (Inst i : lista) {
@@ -754,7 +892,7 @@ public final class OptimizadorCuadruplos {
         return usos;
     }
 
-    /** Indica si la cadena corresponde a una etiqueta numerada del tipo {@code L<n>}. */
+    /** Dice si el texto es una etiqueta numerada: L seguida solo de dígitos (L1, L2...). */
     private static boolean esEtiquetaNumerada(String s) {
         if (s == null || s.length() < 2 || s.charAt(0) != 'L') return false;
         for (int i = 1; i < s.length(); i++) {
@@ -763,7 +901,7 @@ public final class OptimizadorCuadruplos {
         return true;
     }
 
-    /** Comprueba si una cadena puede interpretarse como literal numérico {@code double}. */
+    /** Dice si el texto se puede leer como un número (ej. "3", "-2.5"). */
     private static boolean esNumero(String s) {
         if (s == null || s.isEmpty()) return false;
         try {
@@ -774,27 +912,27 @@ public final class OptimizadorCuadruplos {
         }
     }
 
-    /** Convierte una cadena numérica validada a {@code double}. */
+    /** Convierte un texto ya validado a número double. */
     private static double parseNumero(String s) {
         return Double.parseDouble(s);
     }
 
-    /** Indica si la cadena representa el literal numérico cero. */
+    /** Dice si el texto es el número 0. */
     private static boolean esCero(String s) {
         return esNumero(s) && parseNumero(s) == 0.0;
     }
 
-    /** Indica si la cadena representa el literal numérico uno. */
+    /** Dice si el texto es el número 1. */
     private static boolean esUno(String s) {
         return esNumero(s) && parseNumero(s) == 1.0;
     }
 
-    /** Indica si la cadena representa exactamente el valor numérico esperado. */
+    /** Dice si el texto es exactamente el número esperado. */
     private static boolean esValor(String s, double esperado) {
         return esNumero(s) && parseNumero(s) == esperado;
     }
 
-    /** Formatea un valor numérico omitiendo decimales cuando es entero exacto. */
+    /** Convierte un double a texto, sin ".0" cuando el valor es entero (12 en vez de 12.0). */
     private static String literal(double valor) {
         if (!Double.isInfinite(valor) && !Double.isNaN(valor)
                 && valor == Math.rint(valor)) {
@@ -803,7 +941,11 @@ public final class OptimizadorCuadruplos {
         return String.valueOf(valor);
     }
 
-    /** Representación mutable interna de un cuádruplo durante las pasadas. */
+    /**
+     * Versión "editable" de un cuádruplo.
+     * Se usa solo dentro del optimizador para poder cambiar op/arg1/arg2/res
+     * mientras se aplican las pasadas.
+     */
     private static final class Inst {
         String op;
         String arg1;
@@ -811,7 +953,7 @@ public final class OptimizadorCuadruplos {
         String res;
         final int linea;
 
-        /** Crea una instrucción mutable a partir de los campos de un {@link Cuadruplo}. */
+        /** Crea una instrucción editable copiando los datos de un Cuadruplo. */
         Inst(String op, String arg1, String arg2, String res, int linea) {
             this.op = op;
             this.arg1 = arg1;
@@ -821,11 +963,15 @@ public final class OptimizadorCuadruplos {
         }
     }
 
-    /** Clave canónica de una expresión para CSE (normaliza el orden en conmutativas). */
+    /**
+     * Clave para comparar expresiones iguales.
+     * Si el operador es conmutativo (+, *, ==...), ordena los operandos
+     * para que "a+b" y "b+a" cuenten como la misma expresión.
+     */
     private record ExprKey(String op, String a, String b) {
-        /** Construye una clave ordenando los operandos si el operador es conmutativo. */
         static ExprKey crear(String op, String a, String b) {
             if (OPS_CONMUTATIVAS.contains(op) && a != null && b != null && a.compareTo(b) > 0) {
+                // Si "a" va después de "b" alfabéticamente, se intercambian.
                 return new ExprKey(op, b, a);
             }
             return new ExprKey(op, a, b);
