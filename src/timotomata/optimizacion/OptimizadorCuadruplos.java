@@ -51,6 +51,7 @@ public final class OptimizadorCuadruplos {
     );
 
     private Set<String> salidasProtegidas = Set.of(ESTADO, MUESTREO);
+    private Set<String> simbolosUsuario = Set.of();
 
     private int cPropagacionCte;
     private int cPlegadoCte;
@@ -64,7 +65,7 @@ public final class OptimizadorCuadruplos {
 
     /** Optimiza la tabla recibida y devuelve el resultado con sus métricas. */
     public ResultadoOptimizacion optimizar(TablaCuadruplos original) {
-        return optimizar(original, Set.of());
+        return optimizar(original, Set.of(), Set.of());
     }
 
     /**
@@ -73,6 +74,18 @@ public final class OptimizadorCuadruplos {
      */
     public ResultadoOptimizacion optimizar(
             TablaCuadruplos original, Collection<String> salidasVivas) {
+        return optimizar(original, salidasVivas, Set.of());
+    }
+
+    /**
+     * Optimiza la tabla protegiendo salidas vivas y evitando tratar símbolos
+     * declarados por el usuario (por ejemplo, un sensor llamado {@code t0})
+     * como temporales del compilador.
+     */
+    public ResultadoOptimizacion optimizar(
+            TablaCuadruplos original,
+            Collection<String> salidasVivas,
+            Collection<String> nombresUsuario) {
         Set<String> protegidas = new HashSet<>();
         protegidas.add(ESTADO);
         protegidas.add(MUESTREO);
@@ -80,6 +93,12 @@ public final class OptimizadorCuadruplos {
             protegidas.addAll(salidasVivas);
         }
         this.salidasProtegidas = protegidas;
+
+        Set<String> usuario = new HashSet<>(protegidas);
+        if (nombresUsuario != null) {
+            usuario.addAll(nombresUsuario);
+        }
+        this.simbolosUsuario = usuario;
 
         cPropagacionCte = 0;
         cPlegadoCte = 0;
@@ -141,11 +160,11 @@ public final class OptimizadorCuadruplos {
     }
 
     // =============================================================
-    //  1. PROPAGACIÓN DE CONSTANTES (GLOBAL)
+    //  1. PROPAGACIÓN DE CONSTANTES (PRÓLOGO DOMINANTE + BLOQUE)
     // =============================================================
 
     private boolean propagarConstantes(List<Inst> lista) {
-        // Contar cuántas veces se escribe cada símbolo.
+        // Contar cuántas veces se escribe cada símbolo en todo el programa.
         Map<String, Integer> escrituras = new HashMap<>();
         for (Inst i : lista) {
             if (!OPS_CONTROL.contains(i.op) && i.res != null) {
@@ -153,40 +172,60 @@ public final class OptimizadorCuadruplos {
             }
         }
 
-        // Símbolos que se asignan una sola vez con un literal numérico
-        // (umbrales y temporales constantes). Nunca propagamos `estado` ni `muestreo`.
-        Map<String, String> constantes = new HashMap<>();
-        for (Inst i : lista) {
-            if ("=".equals(i.op) && i.res != null && i.arg1 != null
-                    && !salidasProtegidas.contains(i.res)
-                    && escrituras.getOrDefault(i.res, 0) == 1
-                    && esNumero(i.arg1)) {
-                constantes.put(i.res, i.arg1);
-            }
-        }
-
-        if (constantes.isEmpty()) return false;
-
+        // Constantes definidas en el prólogo (antes de cualquier salto o etiqueta)
+        // con escritura única: dominan todo el programa (p. ej. umbrales).
+        Map<String, String> globales = new HashMap<>();
+        // Constantes vigentes en el bloque básico actual (se limpian en cada LABEL).
+        Map<String, String> locales = new HashMap<>();
+        boolean enPrologo = true;
         boolean cambio = false;
+
         for (Inst i : lista) {
             if (OPS_CONTROL.contains(i.op)) {
-                if (("JT".equals(i.op) || "JF".equals(i.op))
-                        && i.arg1 != null && constantes.containsKey(i.arg1)) {
-                    i.arg1 = constantes.get(i.arg1);
-                    cPropagacionCte++;
-                    cambio = true;
+                enPrologo = false;
+                if ("LABEL".equals(i.op)) {
+                    locales.clear();
+                    continue;
+                }
+                if (("JT".equals(i.op) || "JF".equals(i.op)) && i.arg1 != null) {
+                    String val = locales.getOrDefault(i.arg1, globales.get(i.arg1));
+                    if (val != null) {
+                        i.arg1 = val;
+                        cPropagacionCte++;
+                        cambio = true;
+                    }
                 }
                 continue;
             }
-            if (i.arg1 != null && constantes.containsKey(i.arg1)) {
-                i.arg1 = constantes.get(i.arg1);
-                cPropagacionCte++;
-                cambio = true;
+
+            if (i.arg1 != null) {
+                String val = locales.getOrDefault(i.arg1, globales.get(i.arg1));
+                if (val != null) {
+                    i.arg1 = val;
+                    cPropagacionCte++;
+                    cambio = true;
+                }
             }
-            if (i.arg2 != null && constantes.containsKey(i.arg2)) {
-                i.arg2 = constantes.get(i.arg2);
-                cPropagacionCte++;
-                cambio = true;
+            if (i.arg2 != null) {
+                String val = locales.getOrDefault(i.arg2, globales.get(i.arg2));
+                if (val != null) {
+                    i.arg2 = val;
+                    cPropagacionCte++;
+                    cambio = true;
+                }
+            }
+
+            if (i.res != null) {
+                locales.remove(i.res);
+                if ("=".equals(i.op) && i.arg1 != null
+                        && !salidasProtegidas.contains(i.res)
+                        && esNumero(i.arg1)) {
+                    if (enPrologo && escrituras.getOrDefault(i.res, 0) == 1) {
+                        globales.put(i.res, i.arg1);
+                    } else {
+                        locales.put(i.res, i.arg1);
+                    }
+                }
             }
         }
         return cambio;
@@ -284,7 +323,7 @@ public final class OptimizadorCuadruplos {
             }
 
             String reemplazo = null;
-            if ("+".equals(i.op)) {
+            if ("+".equals(i.op) || "SUMA".equals(i.op)) {
                 if (esCero(i.arg2)) reemplazo = i.arg1;
                 else if (esCero(i.arg1)) reemplazo = i.arg2;
             } else if ("-".equals(i.op)) {
@@ -325,7 +364,13 @@ public final class OptimizadorCuadruplos {
             }
 
             if (!OPS_CONTROL.contains(i.op) && i.res != null) {
-                definicionEnBloque.put(i.res, i);
+                String escrito = i.res;
+                // Invalidar definiciones cuyo operando acaba de ser sobrescrito
+                definicionEnBloque.entrySet().removeIf(e ->
+                    escrito.equals(e.getValue().arg1) || escrito.equals(e.getValue().arg2));
+                if (!escrito.equals(i.arg1) && !escrito.equals(i.arg2)) {
+                    definicionEnBloque.put(escrito, i);
+                }
             }
         }
         return cambio;
@@ -404,7 +449,12 @@ public final class OptimizadorCuadruplos {
                         escrito.equals(e.getKey().a)
                         || escrito.equals(e.getKey().b)
                         || escrito.equals(e.getValue()));
-                    disponibles.put(clave, escrito);
+                    // Si la instrucción sobrescribe uno de sus propios operandos
+                    // (p. ej. x = x + 1), el valor ya no corresponde a la expresión
+                    // con el nuevo valor de ese operando.
+                    if (!escrito.equals(i.arg1) && !escrito.equals(i.arg2)) {
+                        disponibles.put(clave, escrito);
+                    }
                 }
             } else if (escrito != null) {
                 disponibles.entrySet().removeIf(e ->
@@ -417,33 +467,28 @@ public final class OptimizadorCuadruplos {
     }
 
     // =============================================================
-    //  6. PROPAGACIÓN DE COPIAS (LOCAL)
+    //  6. PROPAGACIÓN DE COPIAS (LOCAL POR BLOQUE BÁSICO)
     // =============================================================
 
     private boolean propagarCopias(List<Inst> lista) {
-        Map<String, Integer> escrituras = new HashMap<>();
-        for (Inst i : lista) {
-            if (!OPS_CONTROL.contains(i.op) && i.res != null) {
-                escrituras.merge(i.res, 1, Integer::sum);
-            }
-        }
-
-        // Si un temporal `tN` solo es copia de un símbolo inmutable (o de escritura única)
-        // distinto de `estado`, podemos sustituir `tN` por el origen.
         Map<String, String> copias = new HashMap<>();
-        for (Inst i : lista) {
-            if ("=".equals(i.op) && ResultadoOptimizacion.esTemporal(i.res)
-                    && i.arg1 != null && !salidasProtegidas.contains(i.arg1)
-                    && escrituras.getOrDefault(i.res, 0) == 1
-                    && escrituras.getOrDefault(i.arg1, 0) <= 1) {
-                copias.put(i.res, i.arg1);
-            }
-        }
-
-        if (copias.isEmpty()) return false;
-
         boolean cambio = false;
+
         for (Inst i : lista) {
+            if ("LABEL".equals(i.op)) {
+                copias.clear();
+                continue;
+            }
+            if (OPS_CONTROL.contains(i.op)) {
+                if (("JT".equals(i.op) || "JF".equals(i.op))
+                        && i.arg1 != null && copias.containsKey(i.arg1)) {
+                    i.arg1 = copias.get(i.arg1);
+                    cPropagacionCopias++;
+                    cambio = true;
+                }
+                continue;
+            }
+
             if (i.arg1 != null && copias.containsKey(i.arg1)) {
                 i.arg1 = copias.get(i.arg1);
                 cPropagacionCopias++;
@@ -453,6 +498,18 @@ public final class OptimizadorCuadruplos {
                 i.arg2 = copias.get(i.arg2);
                 cPropagacionCopias++;
                 cambio = true;
+            }
+
+            if (i.res != null) {
+                String escrito = i.res;
+                // Invalidar cualquier copia que dependa del símbolo reescrito
+                copias.entrySet().removeIf(e ->
+                    escrito.equals(e.getKey()) || escrito.equals(e.getValue()));
+                if ("=".equals(i.op) && esTemporalSeguro(escrito)
+                        && i.arg1 != null && !escrito.equals(i.arg1)
+                        && !salidasProtegidas.contains(i.arg1)) {
+                    copias.put(escrito, i.arg1);
+                }
             }
         }
         return cambio;
@@ -526,7 +583,7 @@ public final class OptimizadorCuadruplos {
             Inst a = lista.get(i);
             Inst b = lista.get(i + 1);
             if (!OPS_CONTROL.contains(a.op)
-                    && ResultadoOptimizacion.esTemporal(a.res)
+                    && esTemporalSeguro(a.res)
                     && "=".equals(b.op)
                     && a.res.equals(b.arg1)
                     && b.res != null
@@ -546,7 +603,7 @@ public final class OptimizadorCuadruplos {
             Inst b = lista.get(i + 1);
             String opInv = invertirRelacional(a.op);
             if (opInv != null
-                    && ResultadoOptimizacion.esTemporal(a.res)
+                    && esTemporalSeguro(a.res)
                     && "NOT".equals(b.op)
                     && a.res.equals(b.arg1)
                     && b.res != null
@@ -566,7 +623,7 @@ public final class OptimizadorCuadruplos {
             Inst a = lista.get(i);
             Inst b = lista.get(i + 1);
             if ("NOT".equals(a.op)
-                    && ResultadoOptimizacion.esTemporal(a.res)
+                    && esTemporalSeguro(a.res)
                     && ("JF".equals(b.op) || "JT".equals(b.op))
                     && a.res.equals(b.arg1)
                     && usos.getOrDefault(a.res, 0) == 1) {
@@ -681,16 +738,20 @@ public final class OptimizadorCuadruplos {
     //  RENUMERACIÓN LIMPIA DE TEMPORALES Y ETIQUETAS
     // =============================================================
 
-    private static void renombrarTemporalesYEtiquetas(List<Inst> lista) {
+    private void renombrarTemporalesYEtiquetas(List<Inst> lista) {
         Map<String, String> mapaTemps = new LinkedHashMap<>();
         Map<String, String> mapaEtiqs = new LinkedHashMap<>();
         int nextT = 0;
         int nextL = 1;
 
         for (Inst i : lista) {
-            if (!OPS_CONTROL.contains(i.op) && ResultadoOptimizacion.esTemporal(i.res)
+            if (!OPS_CONTROL.contains(i.op) && esTemporalSeguro(i.res)
                     && !mapaTemps.containsKey(i.res)) {
-                mapaTemps.put(i.res, "t" + (nextT++));
+                String nuevo;
+                do {
+                    nuevo = "t" + (nextT++);
+                } while (simbolosUsuario.contains(nuevo));
+                mapaTemps.put(i.res, nuevo);
             }
             if ("LABEL".equals(i.op) && esEtiquetaNumerada(i.res)
                     && !mapaEtiqs.containsKey(i.res)) {
@@ -718,6 +779,10 @@ public final class OptimizadorCuadruplos {
     // =============================================================
     //  AUXILIARES
     // =============================================================
+
+    private boolean esTemporalSeguro(String s) {
+        return ResultadoOptimizacion.esTemporal(s) && !simbolosUsuario.contains(s);
+    }
 
     private static Map<String, Integer> contarUsos(List<Inst> lista) {
         Map<String, Integer> usos = new HashMap<>();

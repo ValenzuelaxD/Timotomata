@@ -81,7 +81,7 @@ public class Parser {
                 continue;
             }
 
-            // P_PROGRAMA_REC: PROGRAMA → SENTENCIA PROGRAMA
+            // P_PROGRAMA_REC: PROGRAMA → SENTENCIA PROGRAMA (iterativo para evitar desborde de pila)
             NodoDerivacion nSent = new NodoDerivacion("SENTENCIA");
             try {
                 sentencia(nSent);
@@ -89,15 +89,7 @@ public class Parser {
             } catch (RuntimeException e) {
                 erroresSintacticos.add(e.getMessage());
                 sincronizar();
-                // Después de sincronizar, intentar parsear más sentencias
-                continue;
             }
-            NodoDerivacion nProg = new NodoDerivacion("PROGRAMA");
-            programa(nProg);
-            if (!nProg.hijos.isEmpty()) {
-                nodo.agregarHijo(nProg);
-            }
-            return;
         }
     }
 
@@ -561,8 +553,8 @@ public class Parser {
     //  CONDICION_SIG → CONECTOR NEGACION COMPARACION CONDICION_SIG | ε
     //
     //  `Y` y `O` tienen la misma precedencia y se asocian a la izquierda, así
-    //  que `a y b o c` queda `(a y b) o c`. Quien necesite otro criterio
-    //  agrupa con paréntesis.
+    //  que `a y b o c` queda `(a y b) o c` (manteniendo la gramática LL(1) sin
+    //  conflicto con paréntesis aritméticos en FACTOR).
 
     private NodoDerivacion condicionSig(NodoDerivacion padre, Condicion acumulado) {
         NodoDerivacion nodo = new NodoDerivacion("CONDICION_SIG");
@@ -615,11 +607,18 @@ public class Parser {
         return tipo;
     }
 
-    /** Anota en la tabla de símbolos los identificadores leídos en una expresión. */
+    /** Anota en la tabla de símbolos los identificadores leídos en una expresión con su línea real. */
     private void marcarUso(Expresion e) {
-        int linea = ver().linea;
-        for (String v : Expressiones.variables(e)) {
-            programa.simbolos.registrarUso(v, linea);
+        if (e == null) return;
+        if (e instanceof Variable v) {
+            programa.simbolos.registrarUso(v.nombre, v.linea > 0 ? v.linea : ver().linea);
+        } else if (e instanceof Binaria b) {
+            marcarUso(b.izquierda);
+            marcarUso(b.derecha);
+        } else if (e instanceof Negacion n) {
+            marcarUso(n.expresion);
+        } else if (e instanceof Abs a) {
+            marcarUso(a.expresion);
         }
     }
 
@@ -1005,18 +1004,25 @@ public class Parser {
     }
 
     
-    //  LISTA_PARAMS_SIG → COMA LISTA_PARAMS | ε
+    //  LISTA_PARAMS_SIG → COMA PARAM LISTA_PARAMS_SIG | ε
     
     private void listaParamsSig(NodoDerivacion nodo, Calculo calculo) {
         int prod = Gramatica.obtenerProduccion(Gramatica.LISTA_PARAMS_SIG, ver().tipo);
+        if (prod == -1) {
+            throw error("Se esperaba ',' o ')' en lista de parametros" + contexto());
+        }
 
         switch (prod) {
             case Gramatica.P_PARAMS_SIG_COMA: {
                 Token t = consumir(TipoToken.COMA, "Se esperaba ,");
                 nodo.agregarHijo(t(t));
-                NodoDerivacion nRec = new NodoDerivacion("LISTA_PARAMS");
+                NodoDerivacion nParam = new NodoDerivacion("PARAM");
+                nParam.sintetico = true;
+                param(nParam, calculo);
+                nodo.agregarHijo(nParam);
+                NodoDerivacion nRec = new NodoDerivacion("LISTA_PARAMS_SIG");
                 nRec.sintetico = true;
-                listaParams(nRec, calculo);
+                listaParamsSig(nRec, calculo);
                 nodo.agregarHijo(nRec);
                 break;
             }

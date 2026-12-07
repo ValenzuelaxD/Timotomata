@@ -300,7 +300,8 @@ public class Gramatica {
         /* 33 */ { NT(LISTA_PARAMS), NT(PARAM),                NT(LISTA_PARAMS_SIG) },
         /* 34 */ { NT(LISTA_PARAMS) },                               // ε
 
-        /* 35 */ { NT(LISTA_PARAMS_SIG), T(TipoToken.COMA),    NT(LISTA_PARAMS) },
+        /* 35 */ { NT(LISTA_PARAMS_SIG), T(TipoToken.COMA),    NT(PARAM),
+                                       NT(LISTA_PARAMS_SIG) },
         /* 36 */ { NT(LISTA_PARAMS_SIG) },                          // ε
 
         /* 37 */ { NT(PARAM),        T(TipoToken.AMPLITUD),    T(TipoToken.ASIGNACION),

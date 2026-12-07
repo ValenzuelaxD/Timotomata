@@ -3,6 +3,7 @@ package timotomata.ui;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.stream.*;
 
@@ -37,6 +38,7 @@ import timotomata.intermedio.Cuadruplo;
 import timotomata.intermedio.GeneradorCuadruplos;
 import timotomata.intermedio.TablaCuadruplos;
 import timotomata.lexer.*;
+import timotomata.objeto.GeneradorCodigoObjeto;
 import timotomata.optimizacion.OptimizadorCuadruplos;
 import timotomata.optimizacion.ResultadoOptimizacion;
 import timotomata.parser.*;
@@ -161,6 +163,15 @@ public class AppController {
     private Label lblOptTemporales;
     private Label lblOptSaltos;
     private FlowPane chipsTecnicasOpt;
+    private ResultadoOptimizacion ultimaOptimizacion;
+    private boolean ultimoCodigoValido = false;
+
+    // ─── Código objeto (x86 32-bit, generado bajo demanda) ───
+    private Button botonGenerarObjeto;
+    private TabPane panelPestanas;
+    private Tab tabCodigoObjeto;
+    private TextArea areaCodigoObjeto;
+    private Label lblRutaObjeto;
 
     // ─── Estado del documento ───
     private boolean dirty = false;
@@ -225,7 +236,7 @@ public class AppController {
     public AppController() {
         crearUI();
         configurarDebounce();
-        cargarEjemploPorDefecto();
+        setTextoConRelleno("");
     }
 
     public BorderPane getRoot() { return root; }
@@ -272,8 +283,10 @@ public class AppController {
         MenuItem abrir = itemMenu("Abrir…", "Shortcut+O", this::abrirArchivo);
         MenuItem guardar = itemMenu("Guardar", "Shortcut+S", this::guardarArchivo);
         MenuItem guardarComo = itemMenu("Guardar como…", "Shortcut+Shift+S", this::guardarArchivoComo);
+        MenuItem genObjeto = itemMenu("Generar código objeto…", "F7", this::generarCodigoObjeto);
         MenuItem salir = itemMenu("Salir", null, this::salir);
         archivo.getItems().addAll(nuevo, abrir, guardar, guardarComo,
+            new SeparatorMenuItem(), genObjeto,
             new SeparatorMenuItem(), salir);
 
         Menu editar = new Menu("Editar");
@@ -331,9 +344,11 @@ public class AppController {
         Button abrir = botonBarra("Abrir", "Ctrl+O", this::abrirArchivo);
         Button guardar = botonBarra("Guardar", "Ctrl+S", this::guardarArchivo);
         botonArbol = botonBarra("Árbol", "F6", this::abrirArbolDerivacion);
+        botonGenerarObjeto = botonBarra("Generar Objeto", "F7", this::generarCodigoObjeto);
+        botonGenerarObjeto.getStyleClass().add("tm-btn-objeto");
 
         bar.getItems().addAll(nuevo, abrir, guardar,
-            new Separator(Orientation.VERTICAL), botonArbol);
+            new Separator(Orientation.VERTICAL), botonArbol, botonGenerarObjeto);
         return bar;
     }
 
@@ -875,18 +890,33 @@ public class AppController {
         VBox contenedorOptimizado = new VBox(panelResumenOpt, tablaOptimizados);
         VBox.setVgrow(tablaOptimizados, Priority.ALWAYS);
 
+        // ─── Código objeto (x86 32-bit, generado solo al pulsar el botón) ───
+        lblRutaObjeto = new Label("Guarda el archivo y pulsa «Generar Objeto» (F7) para crear el .asm de código objeto.");
+        lblRutaObjeto.getStyleClass().add("tm-opt-metrica");
+        lblRutaObjeto.setWrapText(true);
+        HBox barraObjeto = new HBox(lblRutaObjeto);
+        barraObjeto.getStyleClass().add("tm-opt-resumen");
+
+        areaCodigoObjeto = new TextArea();
+        areaCodigoObjeto.setEditable(false);
+        areaCodigoObjeto.getStyleClass().add("tm-objeto-area");
+        VBox contenedorObjeto = new VBox(barraObjeto, areaCodigoObjeto);
+        VBox.setVgrow(areaCodigoObjeto, Priority.ALWAYS);
+        tabCodigoObjeto = new Tab("OBJETO", envolver(contenedorObjeto));
+
         // ─── Una sola columna de pestañas planas para todo el panel derecho ───
-        TabPane pestanas = new TabPane(
+        panelPestanas = new TabPane(
             new Tab("TOKENS", envolver(tokenTable)),
             new Tab("SÍMBOLOS", envolver(tablaSimbolos)),
             new Tab("AST", envolver(astContenedor)),
             new Tab("DERIVACIÓN", envolver(derivacionPanel)),
             new Tab("CUÁDRUPLOS", envolver(tablaCuadruplos)),
-            new Tab("OPTIMIZADO", envolver(contenedorOptimizado))
+            new Tab("OPTIMIZADO", envolver(contenedorOptimizado)),
+            tabCodigoObjeto
         );
-        pestanas.getStyleClass().add("tm-tab-pane");
-        pestanas.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
-        return pestanas;
+        panelPestanas.getStyleClass().add("tm-tab-pane");
+        panelPestanas.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+        return panelPestanas;
     }
 
     /** Crea una tabla de cuádruplos con formato uniforme y salto a línea del editor. */
@@ -1797,6 +1827,8 @@ public class AppController {
      */
     private void actualizarCuadruplos(Programa programa) {
         if (programa == null) {
+            ultimoCodigoValido = false;
+            ultimaOptimizacion = null;
             cuadruplosData.clear();
             tablaCuadruplos.setPlaceholder(placeholder("Los cuádruplos se generan cuando el código compila"));
             limpiarOptimizacion("El código optimizado se genera cuando el código compila");
@@ -1807,17 +1839,119 @@ public class AppController {
             cuadruplosData.setAll(tabla.cuadruplos());
             tablaCuadruplos.setPlaceholder(placeholder("Sin cuádruplos"));
 
+            List<String> nombresUsuario = programa.simbolos.todos().stream()
+                .map(Simbolo::nombre).toList();
             ResultadoOptimizacion opt = new OptimizadorCuadruplos()
-                .optimizar(tabla, programa.actuadores);
+                .optimizar(tabla, programa.actuadores, nombresUsuario);
+            ultimaOptimizacion = opt;
+            ultimoCodigoValido = true;
             optimizadosData.setAll(opt.optimizada.cuadruplos());
             tablaOptimizados.setPlaceholder(placeholder("Sin cuádruplos"));
             mostrarResumenOptimizacion(opt);
         } catch (RuntimeException e) {
             // Esto corre en cada debounce: nada de dialogos modales. El aviso
             // va en el placeholder de la tabla, que es donde se mira.
+            ultimoCodigoValido = false;
+            ultimaOptimizacion = null;
             cuadruplosData.clear();
             tablaCuadruplos.setPlaceholder(placeholder("No se pudieron generar los cuádruplos"));
             limpiarOptimizacion("No se pudo optimizar el código intermedio");
+        }
+    }
+
+    /**
+     * Genera el código objeto (x86 32-bit) únicamente bajo demanda y lo guarda
+     * en un archivo {@code .txt} aparte con el mismo nombre del archivo abierto
+     * (dentro de la subcarpeta {@code codigo_objeto/} para no sobrescribir el
+     * fuente). Solo opera sobre archivos guardados y sin errores.
+     */
+    private void generarCodigoObjeto() {
+        if (archivoActual == null || archivoActual.isBlank()) {
+            mostrarAvisoObjeto("Archivo sin guardar",
+                "Solo se puede generar código objeto de un archivo guardado.\n"
+                + "Guarda primero el archivo con Ctrl+S.");
+            return;
+        }
+        if (dirty) {
+            mostrarAvisoObjeto("Cambios sin guardar",
+                "El archivo tiene cambios pendientes.\n"
+                + "Guárdalo primero con Ctrl+S antes de generar el código objeto.");
+            return;
+        }
+        if (!ultimoCodigoValido || ultimoPrograma == null || ultimaOptimizacion == null) {
+            mostrarAvisoObjeto("El código contiene errores",
+                "Corrige los errores léxicos, sintácticos o semánticos antes de generar el código objeto.");
+            return;
+        }
+
+        try {
+            Path origen = Path.of(archivoActual);
+            String nombreOriginal = origen.getFileName().toString();
+            int punto = nombreOriginal.lastIndexOf('.');
+            String base = punto > 0 ? nombreOriginal.substring(0, punto) : nombreOriginal;
+            Path carpetaSalida = origen.getParent() != null
+                ? origen.getParent().resolve("codigo_objeto")
+                : Path.of("codigo_objeto");
+            Files.createDirectories(carpetaSalida);
+            Path archivoSalida = carpetaSalida.resolve(base + ".asm");
+
+            String asm = new GeneradorCodigoObjeto().generar(
+                ultimoPrograma, ultimaOptimizacion.optimizada, nombreOriginal);
+            Files.writeString(archivoSalida, asm, StandardCharsets.UTF_8);
+
+            areaCodigoObjeto.setText(asm);
+            lblRutaObjeto.setText("Guardado en: " + archivoSalida.toAbsolutePath());
+            if (panelPestanas != null && tabCodigoObjeto != null) {
+                panelPestanas.getSelectionModel().select(tabCodigoObjeto);
+            }
+
+            Alert ok = new Alert(Alert.AlertType.INFORMATION);
+            ok.setTitle("Código objeto generado");
+            ok.setHeaderText("Archivo .asm generado correctamente (listo para SASM)");
+
+            Label lblInfo = new Label("Ruta del archivo:");
+            lblInfo.setStyle("-fx-text-fill: #a6adc8; -fx-font-size: 12px;");
+            TextField campoRuta = new TextField(archivoSalida.toAbsolutePath().toString());
+            campoRuta.setEditable(false);
+            campoRuta.setPrefWidth(480);
+            campoRuta.setStyle("-fx-background-color: #181825; -fx-text-fill: #cdd6f4;"
+                + " -fx-font-family: 'Consolas', monospace; -fx-font-size: 12px;"
+                + " -fx-border-color: #313244; -fx-border-radius: 4; -fx-background-radius: 4;");
+            VBox contenido = new VBox(6, lblInfo, campoRuta);
+            contenido.setPadding(new Insets(4, 0, 0, 0));
+            ok.getDialogPane().setContent(contenido);
+            ok.getDialogPane().setMinHeight(Region.USE_PREF_SIZE);
+
+            ButtonType btnAbrirCarpeta = new ButtonType("Abrir carpeta");
+            ok.getButtonTypes().setAll(btnAbrirCarpeta, ButtonType.OK);
+            estilizarDialogo(ok);
+            Optional<ButtonType> resp = ok.showAndWait();
+            if (resp.isPresent() && resp.get() == btnAbrirCarpeta) {
+                try {
+                    new ProcessBuilder("explorer.exe", "/select,",
+                        archivoSalida.toAbsolutePath().toString()).start();
+                } catch (IOException ignored) { }
+            }
+        } catch (IOException ex) {
+            mostrarError("No se pudo escribir el archivo de código objeto:\n" + ex.getMessage());
+        }
+    }
+
+    private void mostrarAvisoObjeto(String titulo, String mensaje) {
+        Alert aviso = new Alert(Alert.AlertType.WARNING);
+        aviso.setTitle(titulo);
+        aviso.setHeaderText(null);
+        aviso.setContentText(mensaje);
+        estilizarDialogo(aviso);
+        aviso.showAndWait();
+    }
+
+    private void limpiarCodigoObjeto() {
+        if (areaCodigoObjeto != null) {
+            areaCodigoObjeto.clear();
+        }
+        if (lblRutaObjeto != null) {
+            lblRutaObjeto.setText("Guarda el archivo y pulsa «Generar Objeto» (F7) para crear el .asm de código objeto.");
         }
     }
 
@@ -2463,7 +2597,7 @@ public class AppController {
             if (token.tipo != TipoToken.ID) continue;
 
             String[] candidatos = candidatosReservadosEnContexto(tokens, i);
-            if (candidatos.length == 0) continue;
+            if (candidatos == null || candidatos.length == 0) continue;
 
             String sugerencia = buscarSugerenciaReservada(token.lexema.toLowerCase(), candidatos);
             if (sugerencia == null) {
@@ -2776,7 +2910,7 @@ public class AppController {
                 }
                 // `ID = EXPRESION;` es una asignación válida a actuador; no sugerir
                 // palabras reservadas aquí para evitar falsos positivos sobre actuadores.
-                return null;
+                return new String[0];
             }
             return new String[] { "sensor", "umbral", "actuador", "si", "calcular",
                                  "estado", "defecto", "muestreo" };
@@ -3055,6 +3189,7 @@ public class AppController {
 
     private void nuevoArchivo() {
         if (!confirmarDescartar()) return;
+        limpiarCodigoObjeto();
         setTextoConRelleno("");
         archivoActual = null;
         actualizarEtiquetaArchivo();
@@ -3080,7 +3215,11 @@ public class AppController {
             }
             String contenido = String.join("\n",
                 Files.readAllLines(file.toPath(), StandardCharsets.UTF_8));
+            if (contenido.startsWith("\uFEFF")) {
+                contenido = contenido.substring(1);
+            }
             archivoActual = file.getAbsolutePath();
+            limpiarCodigoObjeto();
             setTextoConRelleno(contenido);
         } catch (IOException ex) {
             mostrarError("No se pudo abrir el archivo: " + ex.getMessage());
@@ -3230,66 +3369,6 @@ public class AppController {
             + "Análisis léxico, sintáctico, semántico, AST y cuádruplos en tiempo real.");
         estilizarDialogo(alerta);
         alerta.showAndWait();
-    }
-
-    private void cargarEjemploPorDefecto() {
-        setTextoConRelleno(
-            "// Entradas fisicas: cada sensor declara su magnitud.\n"
-            + "sensor voltaje     : ELECTRICO;\n"
-            + "sensor temperatura : TERMICO;\n"
-            + "\n"
-            + "// Salidas del controlador: se activan desde las reglas.\n"
-            + "actuador ventilador;\n"
-            + "actuador alarma;\n"
-            + "actuador nivel_pwm;\n"
-            + "\n"
-            + "// Reloj de muestreo (segundos por tick) y umbrales de referencia.\n"
-            + "muestreo = 0.01;\n"
-            + "\n"
-            + "umbral voltaje_max : ELECTRICO = 220;\n"
-            + "umbral voltaje_min : ELECTRICO = 100;\n"
-            + "umbral temp_max    : TERMICO   = 80;\n"
-            + "umbral temp_min    : TERMICO   = 0;\n"
-            + "\n"
-            + "// Estado inicial de la maquina.\n"
-            + "estado = NORMAL;\n"
-            + "\n"
-            + "// Senales derivadas calculadas en cada tick.\n"
-            + "calcular(PROMEDIO(CON=voltaje, VENTANA=10), voltaje_prom);\n"
-            + "calcular(MAXIMO(CON=temperatura, VENTANA=20), temp_maximo);\n"
-            + "\n"
-            + "// Logica estructurada con bloques, decisiones anidadas y actuadores.\n"
-            + "si voltaje >= voltaje_max entonces {\n"
-            + "    calcular(voltaje - voltaje_max, exceso);\n"
-            + "\n"
-            + "    si temperatura > temp_max y exceso > 10 entonces {\n"
-            + "        estado = INESTABLE;\n"
-            + "        ventilador = 1;\n"
-            + "        alarma = 1;\n"
-            + "        nivel_pwm = exceso * 2;\n"
-            + "    } sino {\n"
-            + "        estado = PICO;\n"
-            + "        ventilador = 1;\n"
-            + "        alarma = 1;\n"
-            + "        nivel_pwm = exceso;\n"
-            + "    }\n"
-            + "} sino si voltaje <= voltaje_min o temperatura < temp_min entonces {\n"
-            + "    estado = CAIDA;\n"
-            + "    ventilador = 0;\n"
-            + "    alarma = 1;\n"
-            + "    nivel_pwm = 0;\n"
-            + "} sino si voltaje_prom >= voltaje_max o temp_maximo > temp_max entonces {\n"
-            + "    estado = INESTABLE;\n"
-            + "    ventilador = 1;\n"
-            + "    alarma = 0;\n"
-            + "    nivel_pwm = 50;\n"
-            + "} sino {\n"
-            + "    estado = NORMAL;\n"
-            + "    ventilador = 0;\n"
-            + "    alarma = 0;\n"
-            + "    nivel_pwm = 0;\n"
-            + "}\n"
-        );
     }
 
     // =============================================================

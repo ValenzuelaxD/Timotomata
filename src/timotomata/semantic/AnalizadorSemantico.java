@@ -116,6 +116,11 @@ public class AnalizadorSemantico {
 
         resolverTiposDeSenales(programa);
 
+        if (programa.muestreo != null && programa.muestreo <= 0.0) {
+            err(errores, programa.lineaMuestreo, "el periodo de muestreo (" + programa.muestreo
+                + " s) debe ser estrictamente mayor que 0.");
+        }
+
         regla1Colision(simbolos, errores);
         regla2Duplicadas(simbolos, errores);
         regla3SensorComoUmbral(programa, errores);
@@ -136,6 +141,7 @@ public class AnalizadorSemantico {
         regla22Autodependencia(programa, errores);
         regla23UmbralDeOtraMagnitud(programa, errores);
         regla24BloquesYActuadores(programa, errores);
+        regla25UsoInvalidoDeEstado(programa, errores);
 
         ordenarPorLinea(errores);
         return errores;
@@ -201,25 +207,7 @@ public class AnalizadorSemantico {
     }
 
     private List<Calculo> todosLosCalculos(Programa programa) {
-        List<Calculo> acc = new ArrayList<>(programa.calculos);
-        for (Sentencia s : programa.sentencias) {
-            if (!(s instanceof Calculo)) {
-                recolectarCalculos(s, acc);
-            }
-        }
-        return acc;
-    }
-
-    private void recolectarCalculos(Sentencia s, List<Calculo> acc) {
-        if (s == null) return;
-        if (s instanceof Calculo c) {
-            acc.add(c);
-        } else if (s instanceof Bloque b) {
-            for (Sentencia hija : b.sentencias) recolectarCalculos(hija, acc);
-        } else if (s instanceof SiBloque sb) {
-            recolectarCalculos(sb.entonces, acc);
-            recolectarCalculos(sb.sino, acc);
-        }
+        return programa.todosLosCalculos();
     }
 
     /**
@@ -312,6 +300,82 @@ public class AnalizadorSemantico {
     //  BLOQUES ESTRUCTURADOS Y ACTUADORES
     // =============================================================
 
+    private void regla25UsoInvalidoDeEstado(Programa programa, List<String> errores) {
+        for (Calculo c : todosLosCalculos(programa)) {
+            if (c.esExpresion() && contieneEstado(c.expresion)) {
+                err(errores, c.linea, "no se pueden usar 'estado' ni literales de estado"
+                    + " (NORMAL, PICO, CAIDA, INESTABLE) en expresiones aritmeticas de calcular().");
+            }
+        }
+        for (Regla r : programa.reglas) {
+            validarEstadoEnCondicion(r.condicion, r.linea, errores);
+        }
+        for (Sentencia s : programa.sentencias) {
+            if (s instanceof SiBloque || s instanceof AsignacionActuador) {
+                validarEstadoEnSentencia(s, errores);
+            }
+        }
+    }
+
+    private void validarEstadoEnSentencia(Sentencia s, List<String> errores) {
+        if (s == null) return;
+        if (s instanceof AsignacionActuador a) {
+            if (contieneEstado(a.expresion)) {
+                err(errores, a.linea, "no se pueden asignar 'estado' ni literales de estado"
+                    + " en expresiones aritmeticas hacia el actuador '" + a.actuador + "'.");
+            }
+        } else if (s instanceof SiBloque sb) {
+            validarEstadoEnCondicion(sb.condicion, sb.linea, errores);
+            validarEstadoEnSentencia(sb.entonces, errores);
+            validarEstadoEnSentencia(sb.sino, errores);
+        } else if (s instanceof Bloque b) {
+            for (Sentencia hija : b.sentencias) validarEstadoEnSentencia(hija, errores);
+        } else if (s instanceof Regla r) {
+            validarEstadoEnCondicion(r.condicion, r.linea, errores);
+        }
+    }
+
+    private void validarEstadoEnCondicion(Condicion cond, int linea, List<String> errores) {
+        if (cond == null) return;
+        if (cond instanceof Comparacion comp) {
+            boolean izqEsEstadoPuro = comp.izquierda instanceof EstadoActual
+                || comp.izquierda instanceof LiteralEstado;
+            boolean derEsEstadoPuro = comp.derecha instanceof EstadoActual
+                || comp.derecha instanceof LiteralEstado;
+            boolean izqTieneEstado = contieneEstado(comp.izquierda);
+            boolean derTieneEstado = contieneEstado(comp.derecha);
+
+            if ((izqTieneEstado && !izqEsEstadoPuro) || (derTieneEstado && !derEsEstadoPuro)) {
+                err(errores, linea, "no se puede operar aritmeticamente con 'estado' o literales de estado.");
+                return;
+            }
+            if (izqEsEstadoPuro || derEsEstadoPuro) {
+                if (!("==".equals(comp.operador) || "!=".equals(comp.operador))) {
+                    err(errores, linea, "operador '" + comp.operador + "' invalido para comparar estados:"
+                        + " solo se permiten '==' y '!='.");
+                }
+                if (izqEsEstadoPuro != derEsEstadoPuro) {
+                    err(errores, linea, "no se puede comparar 'estado' con una expresion numerica:"
+                        + " compare contra NORMAL, PICO, CAIDA o INESTABLE.");
+                }
+            }
+        } else if (cond instanceof Conector con) {
+            validarEstadoEnCondicion(con.izquierda, linea, errores);
+            validarEstadoEnCondicion(con.derecha, linea, errores);
+        } else if (cond instanceof Negado neg) {
+            validarEstadoEnCondicion(neg.condicion, linea, errores);
+        }
+    }
+
+    private static boolean contieneEstado(Expresion e) {
+        if (e == null) return false;
+        if (e instanceof EstadoActual || e instanceof LiteralEstado) return true;
+        if (e instanceof Binaria b) return contieneEstado(b.izquierda) || contieneEstado(b.derecha);
+        if (e instanceof Negacion n) return contieneEstado(n.expresion);
+        if (e instanceof Abs a) return contieneEstado(a.expresion);
+        return false;
+    }
+
     private void regla24BloquesYActuadores(Programa programa, List<String> errores) {
         for (Sentencia s : programa.sentencias) {
             if (s instanceof SiBloque || s instanceof AsignacionActuador) {
@@ -341,17 +405,6 @@ public class AnalizadorSemantico {
         } else if (s instanceof Bloque b) {
             for (Sentencia hija : b.sentencias) {
                 validarSentenciaEstructurada(hija, programa, errores);
-            }
-        } else if (s instanceof Calculo c) {
-            if (c.esExpresion()) {
-                validarExpresionEnBloque(c.expresion, c.linea, programa, errores);
-            } else {
-                for (String canal : c.canales()) {
-                    if (!programa.simbolos.declarado(canal)) {
-                        err(errores, c.linea, "identificador '" + canal
-                            + "' no declarado en calcular().");
-                    }
-                }
             }
         } else if (s instanceof Regla r) {
             validarCondicionEnBloque(r.condicion, r.linea, programa, errores);
@@ -541,7 +594,7 @@ public class AnalizadorSemantico {
     private void regla4UmbralComoSensor(Programa programa, List<String> errores) {
         TablaSimbolos simbolos = programa.simbolos;
         Set<String> medibles = medibles(programa);
-        for (Calculo c : programa.calculos) {
+        for (Calculo c : todosLosCalculos(programa)) {
             // El canal de entrada ya no es un argumento sino un CON=, y es el
             // único sitio por el que una operación puede leer. La comprobación
             // de los parametros cubre las dos formas por igual.
@@ -734,7 +787,7 @@ public class AnalizadorSemantico {
 
     private void regla10ParametrosInvalidos(Programa programa,
                                             List<String> errores) {
-        for (Calculo c : programa.calculos) {
+        for (Calculo c : todosLosCalculos(programa)) {
             for (Parametro p : c.parametros) {
                 String nombre = p.nombre == null ? "" : p.nombre.toLowerCase();
                 Double valor = numero(p.valor);
@@ -778,7 +831,7 @@ public class AnalizadorSemantico {
 
     private void regla11Magnitudes(Programa programa, List<String> errores) {
         Set<String> medibles = medibles(programa);
-        for (Calculo c : programa.calculos) {
+        for (Calculo c : todosLosCalculos(programa)) {
             if (!"suma".equalsIgnoreCase(c.operacion)) continue;
             Map<TipoSensor, String> vistas = new LinkedHashMap<>();
             for (Parametro p : c.parametros) {
@@ -815,7 +868,7 @@ public class AnalizadorSemantico {
      */
     private void regla9MezclaEnExpresion(Programa programa, List<String> errores) {
         Set<String> medibles = medibles(programa);
-        for (Calculo c : programa.calculos) {
+        for (Calculo c : todosLosCalculos(programa)) {
             if (!c.esExpresion()) continue;
             Map<TipoSensor, String> vistas = magnitudesDe(c.expresion, medibles, programa);
             reportarMagnitudes(errores, c.linea, "la expresion", vistas);
@@ -839,7 +892,7 @@ public class AnalizadorSemantico {
             }
         }
 
-        for (Calculo c : programa.calculos) {
+        for (Calculo c : todosLosCalculos(programa)) {
             if (!simbolos.declarado(c.destino)) {
                 err(errores, c.linea, "identificador '" + c.destino
                     + "' no declarado: es la señal de destino de calcular().");
@@ -937,7 +990,7 @@ public class AnalizadorSemantico {
      */
     private void regla15LlamadasIncorrectas(Programa programa,
                                             List<String> errores) {
-        for (Calculo c : programa.calculos) {
+        for (Calculo c : todosLosCalculos(programa)) {
             String op = c.operacion == null ? "" : c.operacion.toLowerCase();
             Map<String, Integer> conteo = new LinkedHashMap<>();
             for (Parametro p : c.parametros) {
@@ -992,7 +1045,7 @@ public class AnalizadorSemantico {
     // =============================================================
 
     private void regla16DivisionPorCero(Programa programa, List<String> errores) {
-        for (Calculo c : programa.calculos) {
+        for (Calculo c : todosLosCalculos(programa)) {
             if (c.esExpresion()) {
                 buscarDivisionPorCero(c.expresion, c.linea, programa.umbrales, errores);
             }
@@ -1051,7 +1104,7 @@ public class AnalizadorSemantico {
                 + " " + t.unidad() + "].");
         }
 
-        for (Calculo c : programa.calculos) {
+        for (Calculo c : todosLosCalculos(programa)) {
             // Reglas 18 y 19 verifican la fisica contra el tipo del canal que
             // alimenta la operacion. Sin canal (un generador) no hay nada que
             // contrastar.
@@ -1272,7 +1325,7 @@ public class AnalizadorSemantico {
                 usos.merge(v, r.linea, Math::min);
             }
         }
-        for (Calculo c : programa.calculos) {
+        for (Calculo c : todosLosCalculos(programa)) {
             for (String canal : c.canales()) {
                 usos.merge(canal, c.linea, Math::min);
             }
@@ -1287,7 +1340,37 @@ public class AnalizadorSemantico {
                 }
             }
         }
+        for (Sentencia s : programa.sentencias) {
+            if (s instanceof SiBloque || s instanceof AsignacionActuador) {
+                recolectarUsosSentencia(s, usos);
+            }
+        }
         return usos;
+    }
+
+    private void recolectarUsosSentencia(Sentencia s, Map<String, Integer> usos) {
+        if (s == null) return;
+        if (s instanceof AsignacionActuador a) {
+            for (String v : Expressiones.variables(a.expresion)) {
+                usos.merge(v, a.linea, Math::min);
+            }
+        } else if (s instanceof SiBloque sb) {
+            if (sb.condicion != null) {
+                for (String v : sb.condicion.variables()) {
+                    usos.merge(v, sb.linea, Math::min);
+                }
+            }
+            recolectarUsosSentencia(sb.entonces, usos);
+            recolectarUsosSentencia(sb.sino, usos);
+        } else if (s instanceof Bloque b) {
+            for (Sentencia hija : b.sentencias) recolectarUsosSentencia(hija, usos);
+        } else if (s instanceof Regla r) {
+            if (r.condicion != null) {
+                for (String v : r.condicion.variables()) {
+                    usos.merge(v, r.linea, Math::min);
+                }
+            }
+        }
     }
 
 /**

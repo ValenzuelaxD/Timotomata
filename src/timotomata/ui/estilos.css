@@ -913,6 +913,23 @@
     -fx-text-fill: #fab387;
 }
 
+/* ─── Código objeto (botón y visor) ─── */
+.tm-btn-objeto {
+    -fx-text-fill: #a6e3a1;
+}
+
+.tm-objeto-area {
+    -fx-control-inner-background: #1e1e2e;
+    -fx-text-fill: #cdd6f4;
+    -fx-font-family: 'Consolas', monospace;
+    -fx-font-size: 11.5px;
+    -fx-padding: 6 10 6 10;
+}
+
+.tm-objeto-area .content {
+    -fx-background-color: #1e1e2e;
+}
+
 /* ─── Divisores más fáciles de agarrar ─── */
 .split-pane > .split-pane-divider:hover {
     -fx-background-color: #89b4fa;

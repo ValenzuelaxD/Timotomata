@@ -117,6 +117,34 @@ public class Programa {
         return s == null ? null : s.tipo();
     }
 
+    /**
+     * Todos los cálculos del programa, incluidos los anidados dentro de bloques
+     * {@code si ... { ... }}, en orden de aparición y sin duplicados.
+     */
+    public List<Calculo> todosLosCalculos() {
+        List<Calculo> acc = new ArrayList<>();
+        java.util.Set<Calculo> vistos = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (Calculo c : calculos) {
+            if (c != null && vistos.add(c)) acc.add(c);
+        }
+        for (Sentencia s : sentencias) {
+            recolectarCalculos(s, acc, vistos);
+        }
+        return acc;
+    }
+
+    private static void recolectarCalculos(Sentencia s, List<Calculo> acc, java.util.Set<Calculo> vistos) {
+        if (s == null) return;
+        if (s instanceof Calculo c) {
+            if (vistos.add(c)) acc.add(c);
+        } else if (s instanceof Bloque b) {
+            for (Sentencia hija : b.sentencias) recolectarCalculos(hija, acc, vistos);
+        } else if (s instanceof SiBloque sb) {
+            recolectarCalculos(sb.entonces, acc, vistos);
+            recolectarCalculos(sb.sino, acc, vistos);
+        }
+    }
+
     public void imprimir() {
         System.out.println("Programa");
         System.out.println("  Sensores: " + sensores);

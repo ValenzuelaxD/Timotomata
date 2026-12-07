@@ -127,6 +127,10 @@ public class Calculo implements Sentencia {
             recorrerVariables(expresion, r);
             return r;
         }
+        String op = operacion == null ? "" : operacion.toLowerCase();
+        if (op.equals("seno") || op.equals("coseno") || op.equals("cuadrada")) {
+            return r;
+        }
         r.addAll(canales());
         return r;
     }
