@@ -1,118 +1,106 @@
 # 🧪 Compilador Timotomata
 
-Lenguaje de programación para simulación de sensores con análisis léxico basado en **AFD** (Autómata Finito Determinista) y análisis sintáctico con **gramática LL(1)**.
+Compilador completo para **Timotomata**, un lenguaje de programación orientado a la simulación y control de sensores. Implementa las seis fases de compilación —desde análisis léxico con **AFD** y sintáctico **LL(1)** hasta **optimización de cuádruplos** y **generación de código objeto x86 (NASM para SASM)**— junto con una interfaz gráfica interactiva en JavaFX.
 
 ## ✨ Características
 
-- **Editor** con tema oscuro Catppuccin Mocha e indentación inteligente (`Enter`, `}`, `Tab` / `Shift+Tab`)
-- **Validación en tiempo real** (léxica, sintáctica y semántica)
-- **Generación de código intermedio** (cuádruplos) y **optimización de código** con métricas antes vs. después
-- **Visualización completa** de tokens, tabla de símbolos, AST, derivación, cuádruplos y código optimizado
+- **Editor interactivo** con RichTextFX, tema oscuro Catppuccin Mocha, resaltado de sintaxis e indentación inteligente (`Enter`, `}`, `Tab` / `Shift+Tab`)
+- **Validación en tiempo real** de errores léxicos, sintácticos y semánticos
+- **Análisis léxico y sintáctico** con AFD (52 tokens) y gramática formal LL(1) sin conflictos (27 no terminales), con visor de tokens, AST y árbol de derivación
+- **Análisis semántico** con verificación de tipos físicos, unidades, rangos, límite de Nyquist, grafo de flujo de datos, detección de código muerto y solapamiento de intervalos
+- **Código intermedio y optimización** mediante cuádruplos y motor de punto fijo (propagación/plegado de constantes, simplificación algebraica, reducción de fuerza, CSE, propagación de copias, mirilla y eliminación de código muerto) con métricas antes vs. después
+- **Generación de código objeto (NASM x86 32-bit)** listo para ensamblar y ejecutar en **SASM**, con consola interactiva dedicada en Windows, entrada de sensores en vivo, tabla de resultados coloreada y gráficas ASCII (ondas 2D o barras de telemetría)
 
 ---
 
 ## 📋 Requisitos
 
-| Requisito | Versión |
-|-----------|---------|
-| **JDK** | 17 o superior (recomendado: JDK 23) |
+| Requisito | Versión / Detalle |
+|-----------|-------------------|
+| **JDK** | 17 o superior con `jpackage` (recomendado: JDK 23) |
 | **Sistema** | Windows 10/11 (64-bit) |
-
-> ⚠️ La GUI requiere **JavaFX**. El script lo descarga automáticamente si no está presente.
+| **Dependencias GUI** | JavaFX 23.0.2 y RichTextFX (descargados automáticamente por `build_exe.bat`) |
+| **SASM (opcional)** | Para ensamblar y ejecutar los archivos `.asm` generados (modo x86, NASM) |
 
 ---
 
 ## 🚀 Cómo ejecutar
 
-### Opción 1 — Un clic (recomendado)
+### Opción 1 — Generar y ejecutar el `.exe` (recomendado)
 
-Haz doble clic en el archivo:
+Haz doble clic en:
 
 ```
-compile_and_run_gui.bat
+build_exe.bat
 ```
 
 Esto hará todo automáticamente:
-1. ✅ Detecta tu JDK instalado
-2. ✅ Descarga JavaFX si no está presente
+1. ✅ Detecta tu JDK instalado (y verifica `jpackage`)
+2. ✅ Descarga JavaFX y RichTextFX si no están presentes en caché
 3. ✅ Compila todo el proyecto
-4. ✅ Crea o actualiza `dist\Timotomata\Timotomata.exe`
-5. ✅ Abre la ventana del compilador
+4. ✅ Crea o actualiza el ejecutable autónomo `dist\Timotomata\Timotomata.exe`
 
-> El `.exe` es autónomo (incluye su propio runtime). Si lo dejas abierto y vuelves a ejecutar el script, ciérralo primero para que pueda actualizarse.
+Después, abre `dist\Timotomata\Timotomata.exe` para iniciar el compilador.
 
-Opción 2 — Desde VS Code
+> El `.exe` es autónomo (incluye su propio runtime y DLLs de JavaFX). Si lo dejas abierto y vuelves a ejecutar `build_exe.bat`, ciérralo primero para que pueda actualizarse.
 
-1. Abre la carpeta del proyecto en VS Code
-2. Abre el panel **Run & Debug** (`Ctrl + Shift + D`)
-3. Selecciona en el menú desplegable:
-   - **`GUI - Timotomata (ventana)`** — para la interfaz gráfica
+### Opción 2 — Desde VS Code
 
-> Necesitas la extensión **"Extension Pack for Java"** de Microsoft instalada.
+1. Abre la carpeta del proyecto en VS Code (con **Extension Pack for Java** instalado)
+2. Ejecuta `build_exe.bat` al menos una vez para que se descarguen JavaFX y RichTextFX en `%LOCALAPPDATA%\Timotomata`
+3. Abre **Run & Debug** (`Ctrl + Shift + D`) y selecciona **`Timotomata GUI`**
 
----
 
-## 📝 Código de ejemplo
+
+## 📝 Lenguaje Timotomata
+
+### Código de ejemplo
 
 ```timotomata
-// Cada sensor declara su tipo: fija la unidad, el rango que el transductor
-// puede medir y su banda de frecuencia.
-sensor voltaje     : ELECTRICO;
-sensor corriente   : ELECTRICO;
-sensor temperatura : TERMICO;
+// ============================================================================
+// 01 - Monitor electrico basico (FUNCIONAL)
+// Prueba basica: 1 sensor ELECTRICO, actuadores, PROMEDIO y si/sino si/sino.
+// ============================================================================
 
-umbral voltaje_max : ELECTRICO = 220;
-umbral voltaje_min : ELECTRICO = 100;
-umbral temp_max    : TERMICO   = 80;
-umbral desvio_max  : ELECTRICO = 15;
+sensor voltaje : ELECTRICO;
 
-// El reloj del programa: segundos por muestreo. Fija el límite de Nyquist.
+actuador rele_corte;
+actuador alarma;
+
+umbral v_min : ELECTRICO = 180;
+umbral v_max : ELECTRICO = 240;
+
 muestreo = 0.01;
-
 estado = NORMAL;
 
-// --- Señales derivadas ------------------------------------------------------
-// El canal físico queda intacto: el resultado va a una señal nueva. El canal
-// de entrada es el parámetro CON= de la operación, no un argumento suelto.
 calcular(PROMEDIO(CON=voltaje, VENTANA=10), voltaje_prom);
-calcular(abs(voltaje - 220), voltaje_desvio);
-calcular(voltaje * 2, voltaje_x2);
-calcular((voltaje + corriente) / 2, medio);
+calcular(abs(voltaje - voltaje_prom), variacion);
 
-// --- Reglas ------------------------------------------------------------------
-// Se evalúan en orden y gana la primera que se cumple, así que el orden de
-// escritura es parte del programa.
-si voltaje < voltaje_min entonces estado = CAIDA;
-si voltaje > voltaje_max entonces estado = PICO;
-si voltaje_prom >= voltaje_max entonces estado = INESTABLE;
-si voltaje_desvio > desvio_max o voltaje_desvio < -desvio_max entonces estado = INESTABLE;
-si temperatura > temp_max entonces estado = INESTABLE;
-
-// Se pueden encadenar resultados, negar la comparación, leer el estado actual
-// y ramificar con `sino`.
-si voltaje_x2 > voltaje_max * 2 y medio < 150 entonces estado = INESTABLE;
-si no voltaje_prom > voltaje_max y estado == INESTABLE entonces estado = PICO;
-si voltaje_desvio > desvio_max entonces estado = INESTABLE sino estado = PICO;
-
-// También se admiten bloques estructurados `{ ... }`, `sino si` y salidas (`actuador`):
-actuador ventilador;
-si voltaje > voltaje_max entonces {
-    calcular(voltaje - voltaje_max, exceso);
-    ventilador = 1;
+si voltaje >= v_max entonces {
     estado = PICO;
+    rele_corte = 1;
+    alarma = 1;
+} sino si voltaje <= v_min entonces {
+    estado = CAIDA;
+    rele_corte = 1;
+    alarma = 1;
+} sino si variacion > 25 entonces {
+    estado = INESTABLE;
+    rele_corte = 0;
+    alarma = 1;
 } sino {
-    ventilador = 0;
+    estado = NORMAL;
+    rele_corte = 0;
+    alarma = 0;
 }
-
-defecto = NORMAL;
 ```
 
 ### Palabras reservadas
 
 | Palabra | Uso |
 |---------|-----|
-| `sensor` | Declara un sensor con su tipo |
-| `umbral` | Declara un umbral con su tipo y valor |
+| `sensor` | Declara un sensor con su tipo físico |
+| `umbral` | Declara un umbral con su tipo y valor constante |
 | `actuador` | Declara un actuador / salida del controlador |
 | `muestreo` | Declara la duración de un tick, en segundos |
 | `si` / `entonces` | Condicional (forma corta o bloque `{ ... }`) |
@@ -120,15 +108,16 @@ defecto = NORMAL;
 | `defecto` | Estado global cuando ninguna regla plana se cumple (`defecto = NORMAL;`) |
 | `estado` | Estado inicial y registro de estado de la máquina |
 | `y` / `o` / `no` | Conectores lógicos dentro de una condición |
-| `calcular` | Cálculo sobre un sensor, con operación nombrada o expresión |
+| `calcular` | Cálculo sobre señales mediante operación nombrada o expresión |
+| `SENO` `COSENO` `CUADRADA` `PROMEDIO` `MAXIMO` `SUMA` | Operaciones de señal dentro de `calcular(...)` |
+| `AMPLITUD` `FRECUENCIA` `VENTANA` `CON` | Parámetros nombrados de operaciones de señal |
 | `normal` / `pico` / `caida` / `inestable` | Estados del sistema |
 | `abs()` | Función valor absoluto |
-| `electrico` `termico` `luminico` `mecanico` `quimico` `hidraulico` | Tipos de sensor |
+| `electrico` `termico` `luminico` `mecanico` `quimico` `hidraulico` | Tipos físicos de sensor |
 
 ### Tipos de sensor
 
-Cada tipo declara su ficha técnica, y el analizador semántico la usa para
-verificar unidades, rangos y frecuencias:
+Cada tipo declara su ficha técnica, usada por el analizador semántico para verificar unidades, rangos y frecuencias:
 
 | Tipo | Unidad | Rango | Muestreo | Banda | `PROMEDIO` mín. |
 |------|--------|-------|----------|-------|-----------------|
@@ -139,13 +128,21 @@ verificar unidades, rangos y frecuencias:
 | `QUIMICO` | pH | 0 – 14 | 0.01 Hz | 0.005 Hz | 50 muestras |
 | `HIDRAULICO` | bar | 0 – 400 | 1 Hz | 0.5 Hz | 10 muestras |
 
-### Operadores relacionales
+### Operadores
 
-`>` `<` `==` `>=` `<=` `!=` `<>`
+- **Relacionales:** `>` `<` `==` `>=` `<=` `!=` `<>`
+- **Aritméticos:** `+` `-` `*` `/`
 
-### Operadores aritméticos
+---
 
-`+` `-` `*` `/`
+## ⚙️ Arquitectura y fases del compilador
+
+1. **Análisis léxico (`timotomata.lexer`):** Autómata Finito Determinista (AFD) que reconoce los 52 tokens del lenguaje, comentarios de línea/bloque y reporta errores léxicos con línea exacta.
+2. **Análisis sintáctico (`timotomata.parser`):** Gramática formal LL(1) con 27 no terminales y 0 conflictos. Construye el AST y el árbol de derivación. Las tablas de la gramática se pueden exportar con `java timotomata.parser.DumpTablas tablas.md`.
+3. **Análisis semántico (`timotomata.semantic` y `timotomata.simbolos`):** Verifica declaraciones únicas, compatibilidad de unidades/tipos, rangos físicos, frecuencia de Nyquist, flujo de datos entre señales, código muerto y solapamiento de intervalos en reglas.
+4. **Código intermedio (`timotomata.intermedio`):** Traduce el AST a una tabla de cuádruplos (operaciones aritméticas, relacionales, lógicas, saltos, bloques y operaciones de señal).
+5. **Optimización (`timotomata.optimizacion`):** Motor de punto fijo sobre cuádruplos con propagación y plegado de constantes, simplificación algebraica, reducción de fuerza, CSE, propagación de copias, mirilla y eliminación de código muerto respetando salidas vivas (`estado`, `muestreo`, `actuador`). Incluye `VerificadorOptimizacion` para validar equivalencia semántica antes vs. después.
+6. **Código objeto (`timotomata.objeto`):** Genera ensamblador **NASM x86 de 32 bits** compatible con **SASM**, autocontenido, con consola interactiva Win32 (`AllocConsole`), lectura de sensores, tabla de resultados y gráficas ASCII en consola.
 
 ---
 
@@ -159,92 +156,45 @@ Timotomata/
 │   │   ├── Token.java
 │   │   └── TipoToken.java
 │   ├── parser/                   ← Analizador sintáctico (LL(1))
-│   │   ├── Gramatica.java        ← Gramática formal + tabla LL(1) + detección de conflictos
+│   │   ├── Gramatica.java        ← Gramática formal, FIRST/FOLLOW y tabla LL(1)
 │   │   ├── Parser.java           ← Parser recursivo descendente
-│   │   ├── DumpTablas.java       ← Vuelca las tablas de la gramática en markdown
-│   │   └── ast/                  ← Nodos del AST
-│   │       ├── Programa.java     ← Raíz del AST + tabla de símbolos
-│   │       ├── Sensor.java
-│   │       ├── Regla.java
-│   │       ├── Calculo.java      ← calcular(): operación, expresión, orígenes y memoria
-│   │       ├── Expresion.java
-│   │       ├── Numero.java
-│   │       ├── Variable.java
-│   │       ├── Binaria.java
-│   │       ├── Negacion.java
-│   │       └── Abs.java
+│   │   ├── NodoDerivacion.java   ← Árbol de derivación para la GUI
+│   │   ├── DumpTablas.java       ← Exporta las tablas de la gramática a Markdown
+│   │   └── ast/                  ← Nodos del AST (Programa, Sensor, Regla, Calculo,
+│   │                               Bloque, SiBloque, Condicion, Expresion, etc.)
 │   ├── semantic/                 ← Analizador semántico
-│   │   ├── AnalizadorSemantico.java  ← Reglas de verificación (incluye bloques y actuadores)
+│   │   ├── AnalizadorSemantico.java
 │   │   ├── Intervalos.java       ← Análisis de solapamiento de reglas
 │   │   └── TipoSensor.java       ← Ficha técnica de cada tipo de sensor
+│   ├── simbolos/                 ← Tabla de símbolos y flujo de datos
+│   │   ├── Simbolo.java
+│   │   └── TablaSimbolos.java
 │   ├── intermedio/               ← Generación de código intermedio (cuádruplos)
 │   │   ├── Cuadruplo.java
 │   │   ├── TablaCuadruplos.java
 │   │   └── GeneradorCuadruplos.java
-│   ├── optimizacion/             ← Optimización de código intermedio
+│   ├── optimizacion/             ← Optimización de cuádruplos
 │   │   ├── OptimizadorCuadruplos.java
 │   │   └── ResultadoOptimizacion.java
-│   ├── simbolos/                 ← Tabla de símbolos y flujo de datos
-│   │   ├── Simbolo.java          ← Símbolo con sus atributos y orígenes
-│   │   └── TablaSimbolos.java    ← Registro único de declaraciones
-│   ├── tools/                    ← Utilidades sin interfaz
-│   │   ├── CompiladorCLI.java    ← Corre todas las fases y vuelca tablas/cuádruplos
-│   │   └── VerificadorOptimizacion.java ← Valida equivalencia semántica antes vs. después
-│   └── ui/                       ← Interfaz gráfica (JavaFX)
+│   ├── objeto/                   ← Generación de código objeto (NASM x86 para SASM)
+│   │   └── GeneradorCodigoObjeto.java
+│   ├── tools/                    ← Utilidades de consola y verificación
+│   │   ├── CompiladorCLI.java
+│   │   └── VerificadorOptimizacion.java
+│   └── ui/                       ← Interfaz gráfica (JavaFX + RichTextFX)
 │       ├── MainApp.java
 │       ├── AppController.java
-│       └── estilos.css
-├── docs/                         ← Documentación técnica
-│   ├── TABLA_TOKENS.md               ← Catálogo de los 52 tokens
-│   ├── analisis_lexico_sintactico.md ← AFD, gramática, FIRST/FOLLOW, tabla LL(1)
-│   ├── analisis_semantico.md         ← Reglas semánticas y grafo de flujo de datos
-│   └── optimizacion_codigo.md        ← Pasadas de optimización, métricas y verificación
-├── tests/                        ← Archivos de prueba
-├── compile_and_run_gui.bat       ← Compila y abre la interfaz
-├── compile_and_run_cli.bat       ← Compila y analiza sin interfaz
+│       ├── PanelDerivacion.java
+│       ├── LineNumberColumn.java
+│       ├── Iconos.java
+│       ├── estilos.css
+│       └── logo-*.png
+├── pruebas_compilador/           ← Casos de prueba completos (.tm) y salida .asm
+├── tests/                        ← Batería de pruebas del compilador (.txt) y .asm
+├── dist/                         ← Ejecutable generado (Timotomata\Timotomata.exe)
+├── build_exe.bat                 ← Compila y genera dist\Timotomata\Timotomata.exe
 └── README.md
 ```
-
----
-
-## 📚 Documentación técnica
-
-**[docs/analisis_lexico_sintactico.md](docs/analisis_lexico_sintactico.md)**
-- Diagrama del **AFD del analizador léxico** (13 estados, 21 clases de caracteres)
-- **Gramática BNF** completa (**27 no terminales, 79 producciones, 52 tokens**, 0 conflictos LL(1))
-- **Tabla de parsing LL(1)** con conjuntos FIRST y FOLLOW
-- Bloques `{ ... }`, `si / sino si / sino`, actuadores y las dos formas de `calcular`
-
-**[docs/analisis_semantico.md](docs/analisis_semantico.md)**
-- Las **24 reglas** de verificación (incluyendo bloques estructurados y actuadores)
-- **Fichas técnicas** de los seis tipos de sensor y para qué sirve cada campo
-- **Grafo de flujo de datos**: qué señal depende de cuál
-- **Código muerto**: qué reglas se contradicen entre sí (regla 8)
-- **Memoria** que cada cálculo necesita (buffer, fase, nada)
-- Análisis de reglas por **intervalos**: dónde se solapan dos reglas
-
-**[docs/optimizacion_codigo.md](docs/optimizacion_codigo.md)**
-- Motor de punto fijo sobre cuádruplos (propagación y plegado de constantes, simplificación algebraica, reducción de fuerza, CSE, propagación de copias, 7 patrones de mirilla y eliminación de código muerto)
-- Protección de salidas vivas (`estado`, `muestreo`, `actuador`)
-- Métricas comparativas antes vs. después y verificación automatizada con `VerificadorOptimizacion`
-
-Las tres tablas de la segunda parte del documento léxico/sintáctico se
-regeneran con `java timotomata.parser.DumpTablas tablas.md`.
-
----
-
-## ⌨️ Compilador de línea de comandos
-
-Para analizar sin abrir la interfaz:
-
-```
-compile_and_run_cli.bat                          → todos los archivos de tests\
-compile_and_run_cli.bat tests\test_tipos.txt     → un archivo
-compile_and_run_cli.bat -v tests\test_tipos.txt  → además tabla, flujo y memoria
-```
-
-Devuelve 0 si todo compila y 1 si hay errores, así que sirve como comprobación
-automatizable: `compile_and_run_cli.bat || echo FALLO`.
 
 ---
 
@@ -252,7 +202,7 @@ automatizable: `compile_and_run_cli.bat || echo FALLO`.
 
 | Problema | Solución |
 |----------|----------|
-| `'java' no se reconoce` | Instala JDK desde [adoptium.net](https://adoptium.net) |
-| `JavaFX no encontrado` | El script lo descarga automáticamente, o descarga manual desde [gluonhq.com](https://gluonhq.com/products/javafx/) |
-| `Error al compilar` | Asegúrate de tener JDK 17+ y ejecuta desde la raíz del proyecto |
-| La ventana no se ve | Asegúrate de tener un monitor conectado (no funciona en SSH sin X11) |
+| `No se encontró JDK 17+` | Instala JDK 17+ (con `jpackage`) desde [adoptium.net](https://adoptium.net) y marca "Add to PATH" |
+| `No se pudo actualizar Timotomata.exe porque está en uso` | Cierra la ventana abierta de `Timotomata.exe` y vuelve a ejecutar `build_exe.bat` |
+| `JavaFX / RichTextFX no encontrado` | `build_exe.bat` los descarga automáticamente en `%LOCALAPPDATA%\Timotomata`; verifica tu conexión a internet |
+| `Error al ensamblar el .asm` | Abre el `.asm` en **SASM** configurado en **Modo x86** y ensamblador **NASM** |

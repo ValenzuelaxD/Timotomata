@@ -33,3 +33,14 @@ Thumbs.db
 # ─── Otros ───
 node_modules/
 test_input.txt
+
+# ─── Código objeto y salidas de SASM / NASM ───
+    codigo_objeto/
+    *.obj
+    *.o
+    *.exe
+    *.lst
+
+    # ─── Herramientas y sistema ───
+    /.impeccable/
+    desktop.ini

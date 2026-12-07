@@ -2,6 +2,7 @@ package timotomata.objeto;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -20,26 +21,15 @@ import timotomata.simbolos.Simbolo;
  * Generador de código objeto en ensamblador x86 de 32 bits compatible con
  * <b>SASM (NASM)</b> a partir de la tabla de cuádruplos optimizada.
  *
- * <p>El archivo {@code .asm} generado es completamente autocontenido y opera
- * íntegramente en una <b>consola interactiva dedicada de Windows</b> (estilo
- * emu8086, mediante {@code AllocConsole} + {@code CONIN$/CONOUT$} y colores
- * Win32 con {@code SetConsoleTextAttribute}), sin depender de las cajas
- * Input/Output de SASM ni generar archivos externos:
+ * <p>El archivo {@code .asm} generado es autocontenido y opera en una consola
+ * interactiva dedicada de Windows ({@code AllocConsole} + {@code CONIN$/CONOUT$}
+ * y colores Win32 con {@code SetConsoleTextAttribute}):
  * <ul>
- *   <li>Si el programa declara sensores, solicita sus valores en vivo uno por uno.</li>
+ *   <li>Si hay sensores declarados, solicita sus valores en vivo.</li>
  *   <li>Ejecuta todos los cuádruplos optimizados en registros x86 de 32 bits.</li>
- *   <li>Imprime una tabla alineada y coloreada con el {@code Estado final},
- *       actuadores y señales.</li>
- *   <li>Dibuja gráficas ASCII en la misma consola:
- *       <ul>
- *         <li>Si hay ondas ({@code SENO}, {@code COSENO}, {@code CUADRADA}),
- *             grafica cada onda en una cuadrícula cartesiana 2D de 9x64 con
- *             ejes {@code +A / 0 / -A} usando {@code [tabla_seno + ESI*4]}.</li>
- *         <li>Si no hay ondas, dibuja un gráfico de barras horizontales con
- *             los valores de sensores, señales y actuadores.</li>
- *       </ul>
- *   </li>
- *   <li>Espera a que el usuario presione {@code ENTER} antes de cerrar.</li>
+ *   <li>Imprime el {@code Estado final} y la tabla de actuadores/señales.</li>
+ *   <li>Dibuja gráficas ASCII (ondas 2D de 9x64 o barras de telemetría).</li>
+ *   <li>Espera {@code ENTER} antes de cerrar la consola.</li>
  * </ul>
  */
 public final class GeneradorCodigoObjeto {
@@ -64,7 +54,7 @@ public final class GeneradorCodigoObjeto {
         "inc", "dec", "neg", "and", "or", "xor", "not", "shl", "shr", "sal", "sar", "cmp", "test",
         "jmp", "je", "jne", "jg", "jge", "jl", "jle", "setg", "setl", "setge", "setle", "sete", "setne",
         "call", "ret", "push", "pop", "nop", "in", "out", "int", "hlt", "loop", "cdq",
-        "cmain", "fin", "tabla_seno"
+        "cmain", "tabla_seno"
     );
 
     // Colores Win32 para cada onda: Cyan, Verde, Rojo claro, Magenta, Amarillo
@@ -72,12 +62,11 @@ public final class GeneradorCodigoObjeto {
 
     private int contadorAbs = 0;
     private int contadorDiv = 0;
-    private int contadorFlush = 0;
     private final Map<String, String> mapaSimbolos = new HashMap<>();
     private final Set<String> simbolosAsmUsados = new LinkedHashSet<>();
 
     private record OndaInfo(String destino, String tipoOp, int tipoId,
-                            int amplitud, String freqTexto, int ciclos) {}
+                            int amplitud, String freqTexto) {}
 
     /**
      * Genera el código objeto x86 32-bit listo para SASM (NASM).
@@ -85,7 +74,6 @@ public final class GeneradorCodigoObjeto {
     public String generar(Programa programa, TablaCuadruplos optimizada, String nombreArchivo) {
         contadorAbs = 0;
         contadorDiv = 0;
-        contadorFlush = 0;
         mapaSimbolos.clear();
         simbolosAsmUsados.clear();
         simbolosAsmUsados.add("estado");
@@ -93,14 +81,31 @@ public final class GeneradorCodigoObjeto {
         StringBuilder sb = new StringBuilder();
 
         Set<String> rutinasUsadas = new LinkedHashSet<>();
+        Set<String> usadosEnTabla = new HashSet<>();
         for (Cuadruplo q : optimizada.cuadruplos()) {
-            if (esRutinaSenal(q.op)) {
-                rutinasUsadas.add(q.op);
-            }
+            if (esRutinaSenal(q.op)) rutinasUsadas.add(q.op);
+            if (q.resultado != null) usadosEnTabla.add(q.resultado);
+            if (q.arg1 != null) usadosEnTabla.add(q.arg1);
+            if (q.arg2 != null) usadosEnTabla.add(q.arg2);
         }
 
-        List<OndaInfo> ondas = recolectarOndas(programa, optimizada);
+        List<OndaInfo> ondas = recolectarOndas(programa, usadosEnTabla);
         boolean tieneSensores = programa != null && !programa.sensoresDeclarados.isEmpty();
+        boolean tieneActuadores = programa != null && !programa.actuadores.isEmpty();
+
+        Set<String> declaradosEnData = new LinkedHashSet<>();
+        declaradosEnData.add("estado");
+        declaradosEnData.add("muestreo");
+
+        Set<String> senalesActivas = new LinkedHashSet<>();
+        if (programa != null) {
+            for (Simbolo sym : programa.simbolos.todos()) {
+                if (sym.clase() == Simbolo.Clase.SENAL && usadosEnTabla.contains(sym.nombre())) {
+                    senalesActivas.add(sym.nombre());
+                }
+            }
+        }
+        boolean hayGraficas = !ondas.isEmpty() || tieneSensores || tieneActuadores || !senalesActivas.isEmpty();
 
         // Encabezado
         sb.append("; ============================================================================\n");
@@ -125,7 +130,9 @@ public final class GeneradorCodigoObjeto {
         }
         sb.append("extern fflush\n");
         sb.append("extern fgetc\n");
-        sb.append("extern fputc\n");
+        if (hayGraficas) {
+            sb.append("extern fputc\n");
+        }
         sb.append("extern fclose\n\n");
 
         // ─── Segmento de datos (.data) ───
@@ -159,10 +166,6 @@ public final class GeneradorCodigoObjeto {
             sb.append("    muestreo  dd 10      ; 0.01 s por defecto\n");
         }
 
-        Set<String> declaradosEnData = new LinkedHashSet<>();
-        declaradosEnData.add("estado");
-        declaradosEnData.add("muestreo");
-
         if (tieneSensores) {
             sb.append("\n    ; Sensores (canales de entrada)\n");
             for (Sensor s : programa.sensoresDeclarados) {
@@ -174,7 +177,7 @@ public final class GeneradorCodigoObjeto {
             }
         }
 
-        if (programa != null && !programa.actuadores.isEmpty()) {
+        if (tieneActuadores) {
             sb.append("\n    ; Actuadores (salidas del controlador)\n");
             for (String act : programa.actuadores) {
                 if (declaradosEnData.add(act)) {
@@ -183,20 +186,12 @@ public final class GeneradorCodigoObjeto {
             }
         }
 
-        Set<String> senalesActivas = new LinkedHashSet<>();
-        if (programa != null) {
-            boolean headerSenales = false;
+        if (!senalesActivas.isEmpty()) {
+            sb.append("\n    ; Senales derivadas\n");
             for (Simbolo sym : programa.simbolos.todos()) {
-                if (sym.clase() == Simbolo.Clase.SENAL && seUsaEnTabla(sym.nombre(), optimizada)) {
-                    if (!headerSenales) {
-                        sb.append("\n    ; Senales derivadas\n");
-                        headerSenales = true;
-                    }
-                    if (declaradosEnData.add(sym.nombre())) {
-                        senalesActivas.add(sym.nombre());
-                        sb.append(String.format("    %-20s dd 0    ; SENAL %s\n",
-                            asmSym(sym.nombre()), sym.nombreTipo()));
-                    }
+                if (senalesActivas.contains(sym.nombre()) && declaradosEnData.add(sym.nombre())) {
+                    sb.append(String.format("    %-20s dd 0    ; SENAL %s\n",
+                        asmSym(sym.nombre()), sym.nombreTipo()));
                 }
             }
         }
@@ -223,7 +218,8 @@ public final class GeneradorCodigoObjeto {
         }
 
         // Datos de consola, tablas y gráficas ASCII
-        emitirDatosConsolaYGraficas(sb, programa, ondas, senalesActivas, nombreArchivo, tieneSensores);
+        emitirDatosConsolaYGraficas(sb, programa, ondas, senalesActivas, nombreArchivo,
+            tieneSensores, tieneActuadores, hayGraficas);
 
         // ─── Segmento de código (.text) ───
         sb.append("\nsection .text\n");
@@ -254,7 +250,9 @@ public final class GeneradorCodigoObjeto {
         // 4. Tabla de resultados y gráficas ASCII en consola
         sb.append("\n    ; 4. Tabla de resultados y graficas ASCII en consola\n");
         sb.append("    CALL rt_mostrar_resultados\n");
-        sb.append("    CALL rt_mostrar_graficas\n");
+        if (hayGraficas) {
+            sb.append("    CALL rt_mostrar_graficas\n");
+        }
 
         // 5. Pausa antes de cerrar consola
         sb.append("\n    ; 5. Esperar ENTER y cerrar consola\n");
@@ -281,8 +279,10 @@ public final class GeneradorCodigoObjeto {
         sb.append("    RET\n");
 
         // Subrutinas auxiliares
-        emitirRutinasConsola(sb, programa, senalesActivas, tieneSensores);
-        emitirRutinasGraficas(sb, programa, ondas, senalesActivas);
+        emitirRutinasConsola(sb, programa, senalesActivas, tieneSensores, tieneActuadores);
+        if (hayGraficas) {
+            emitirRutinasGraficas(sb, programa, ondas, senalesActivas);
+        }
         emitirRutinasSenal(sb, rutinasUsadas);
 
         return sb.toString();
@@ -294,10 +294,12 @@ public final class GeneradorCodigoObjeto {
 
     private void emitirDatosConsolaYGraficas(
             StringBuilder sb, Programa programa, List<OndaInfo> ondas,
-            Set<String> senalesActivas, String nombreArchivo, boolean tieneSensores) {
+            Set<String> senalesActivas, String nombreArchivo,
+            boolean tieneSensores, boolean tieneActuadores, boolean hayGraficas) {
         String tituloDoc = (nombreArchivo == null || nombreArchivo.isBlank())
             ? "Timotomata" : nombreArchivo;
         String tituloLimpio = escaparComillas(tituloDoc).replace("%", "");
+        boolean hayFilas = tieneActuadores || !senalesActivas.isEmpty();
 
         sb.append("\n    ; Manejadores y cadenas de consola interactiva\n");
         sb.append("    con_in_fp      dd 0\n");
@@ -311,22 +313,28 @@ public final class GeneradorCodigoObjeto {
         sb.append("    con_modo_w     db \"w\", 0\n");
         if (tieneSensores) {
             sb.append("    con_fmt_d      db \"%d\", 0\n");
+            sb.append("    con_sec_in     db 10, \"[ ENTRADA DE SENSORES ]\", 10, 0\n");
         }
         sb.append("    con_banner     db \"========================================================================\", 10\n");
         sb.append("                   db \"  TIMOTOMATA  |  ").append(tituloLimpio).append("\", 10\n");
         sb.append("                   db \"========================================================================\", 10, 0\n");
-        sb.append("    con_sec_in     db 10, \"[ ENTRADA DE SENSORES ]\", 10, 0\n");
         sb.append("    con_sec_res    db 10, \"[ RESULTADO DEL SISTEMA ]\", 10, 0\n");
         sb.append("    con_lbl_est    db \"  Estado final : \", 0\n");
         sb.append("    con_est_norm   db \"NORMAL\", 10, 0\n");
         sb.append("    con_est_pico   db \"PICO\", 10, 0\n");
         sb.append("    con_est_caida  db \"CAIDA\", 10, 0\n");
         sb.append("    con_est_ines   db \"INESTABLE\", 10, 0\n");
-        sb.append("    con_tbl_sep    db \"+--------------------------+-------------+--------------+\", 10, 0\n");
-        sb.append("    con_tbl_hdr    db \"| Variable                 | Tipo        |        Valor |\", 10, 0\n");
-        sb.append("    con_tbl_row    db \"| %-24s | %-11s | %12d |\", 10, 0\n");
-        sb.append("    con_tipo_act   db \"ACTUADOR\", 0\n");
-        sb.append("    con_tipo_sen   db \"SENAL\", 0\n");
+        if (hayFilas) {
+            sb.append("    con_tbl_sep    db \"+--------------------------+-------------+--------------+\", 10, 0\n");
+            sb.append("    con_tbl_hdr    db \"| Variable                 | Tipo        |        Valor |\", 10, 0\n");
+            sb.append("    con_tbl_row    db \"| %-24s | %-11s | %12d |\", 10, 0\n");
+        }
+        if (tieneActuadores) {
+            sb.append("    con_tipo_act   db \"ACTUADOR\", 0\n");
+        }
+        if (!senalesActivas.isEmpty()) {
+            sb.append("    con_tipo_sen   db \"SENAL\", 0\n");
+        }
         sb.append("    con_pausa      db 10, \"Presione ENTER para salir...\", 0\n");
 
         if (tieneSensores) {
@@ -343,14 +351,16 @@ public final class GeneradorCodigoObjeto {
             }
         }
 
-        if (programa != null) {
+        if (tieneActuadores) {
             for (String act : programa.actuadores) {
                 sb.append("    con_n_act_").append(asmSym(act)).append(" db \"").append(escaparComillas(act)).append("\", 0\n");
             }
-            for (String sen : senalesActivas) {
-                sb.append("    con_n_sen_").append(asmSym(sen)).append(" db \"").append(escaparComillas(sen)).append("\", 0\n");
-            }
         }
+        for (String sen : senalesActivas) {
+            sb.append("    con_n_sen_").append(asmSym(sen)).append(" db \"").append(escaparComillas(sen)).append("\", 0\n");
+        }
+
+        if (!hayGraficas) return;
 
         // Datos de gráficas ASCII
         if (!ondas.isEmpty()) {
@@ -395,7 +405,8 @@ public final class GeneradorCodigoObjeto {
     // =============================================================
 
     private void emitirRutinasConsola(
-            StringBuilder sb, Programa programa, Set<String> senalesActivas, boolean tieneSensores) {
+            StringBuilder sb, Programa programa, Set<String> senalesActivas,
+            boolean tieneSensores, boolean tieneActuadores) {
         sb.append("\n; ============================================================================\n");
         sb.append(";  SUBRUTINAS DE CONSOLA INTERACTIVA (Win32 AllocConsole + Colores)\n");
         sb.append("; ============================================================================\n\n");
@@ -441,68 +452,54 @@ public final class GeneradorCodigoObjeto {
         sb.append("    MOV [con_in_fp], EAX\n");
         sb.append("    CMP dword [con_out_fp], 0\n");
         sb.append("    JE _CON_ABRIR_FIN\n");
-        sb.append("    PUSH COL_CYAN\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
-        sb.append("    PUSH con_banner\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    CALL fprintf\n");
-        sb.append("    ADD ESP, 8\n");
-        sb.append("    PUSH COL_DEF\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
+        emitirColor(sb, "COL_CYAN");
+        emitirPrint(sb, "con_banner");
+        emitirColor(sb, "COL_DEF");
         sb.append("_CON_ABRIR_FIN:\n");
         sb.append("    POP EBP\n");
         sb.append("    RET\n\n");
 
-        // rt_leer_sensores (solo si el programa declara sensores)
+        // rt_leer_sensor + rt_leer_sensores (solo si el programa declara sensores)
         if (tieneSensores) {
+            sb.append("rt_leer_sensor:\n");
+            sb.append("    PUSH EBP\n");
+            sb.append("    MOV EBP, ESP\n");
+            emitirColor(sb, "COL_DEF");
+            emitirPrint(sb, "dword [EBP+8]");
+            emitirColor(sb, "COL_BLAN");
+            sb.append("    PUSH dword [con_out_fp]\n");
+            sb.append("    CALL fflush\n");
+            sb.append("    ADD ESP, 4\n");
+            sb.append("    PUSH dword [EBP+12]\n");
+            sb.append("    PUSH con_fmt_d\n");
+            sb.append("    PUSH dword [con_in_fp]\n");
+            sb.append("    CALL fscanf\n");
+            sb.append("    ADD ESP, 12\n");
+            sb.append("_FLUSH_LN:\n");
+            sb.append("    PUSH dword [con_in_fp]\n");
+            sb.append("    CALL fgetc\n");
+            sb.append("    ADD ESP, 4\n");
+            sb.append("    CMP EAX, 10\n");
+            sb.append("    JE _FLUSH_OK\n");
+            sb.append("    CMP EAX, -1\n");
+            sb.append("    JNE _FLUSH_LN\n");
+            sb.append("_FLUSH_OK:\n");
+            sb.append("    POP EBP\n");
+            sb.append("    RET\n\n");
+
             sb.append("rt_leer_sensores:\n");
             sb.append("    PUSH EBP\n");
             sb.append("    MOV EBP, ESP\n");
-            sb.append("    PUSH COL_AZUL\n");
-            sb.append("    CALL rt_color\n");
-            sb.append("    ADD ESP, 4\n");
-            sb.append("    PUSH con_sec_in\n");
-            sb.append("    PUSH dword [con_out_fp]\n");
-            sb.append("    CALL fprintf\n");
-            sb.append("    ADD ESP, 8\n");
+            emitirColor(sb, "COL_AZUL");
+            emitirPrint(sb, "con_sec_in");
             for (Sensor s : programa.sensoresDeclarados) {
                 String sym = asmSym(s.nombre());
-                String lblLoop = "_FLUSH_LN_" + (++contadorFlush);
-                String lblOk = "_FLUSH_OK_" + contadorFlush;
-                sb.append("    PUSH COL_DEF\n");
-                sb.append("    CALL rt_color\n");
-                sb.append("    ADD ESP, 4\n");
-                sb.append("    PUSH con_p_").append(sym).append("\n");
-                sb.append("    PUSH dword [con_out_fp]\n");
-                sb.append("    CALL fprintf\n");
-                sb.append("    ADD ESP, 8\n");
-                sb.append("    PUSH COL_BLAN\n");
-                sb.append("    CALL rt_color\n");
-                sb.append("    ADD ESP, 4\n");
-                sb.append("    PUSH dword [con_out_fp]\n");
-                sb.append("    CALL fflush\n");
-                sb.append("    ADD ESP, 4\n");
                 sb.append("    PUSH ").append(sym).append("\n");
-                sb.append("    PUSH con_fmt_d\n");
-                sb.append("    PUSH dword [con_in_fp]\n");
-                sb.append("    CALL fscanf\n");
-                sb.append("    ADD ESP, 12\n");
-                // Limpiar el resto de la línea después de cada lectura para evitar desincronizar sensores
-                sb.append(lblLoop).append(":\n");
-                sb.append("    PUSH dword [con_in_fp]\n");
-                sb.append("    CALL fgetc\n");
-                sb.append("    ADD ESP, 4\n");
-                sb.append("    CMP EAX, 10\n");
-                sb.append("    JE ").append(lblOk).append("\n");
-                sb.append("    CMP EAX, -1\n");
-                sb.append("    JNE ").append(lblLoop).append("\n");
-                sb.append(lblOk).append(":\n");
+                sb.append("    PUSH con_p_").append(sym).append("\n");
+                sb.append("    CALL rt_leer_sensor\n");
+                sb.append("    ADD ESP, 8\n");
             }
-            sb.append("    PUSH COL_DEF\n");
-            sb.append("    CALL rt_color\n");
-            sb.append("    ADD ESP, 4\n");
+            emitirColor(sb, "COL_DEF");
             sb.append("    POP EBP\n");
             sb.append("    RET\n\n");
         }
@@ -511,20 +508,10 @@ public final class GeneradorCodigoObjeto {
         sb.append("rt_mostrar_resultados:\n");
         sb.append("    PUSH EBP\n");
         sb.append("    MOV EBP, ESP\n");
-        sb.append("    PUSH COL_CYAN\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
-        sb.append("    PUSH con_sec_res\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    CALL fprintf\n");
-        sb.append("    ADD ESP, 8\n");
-        sb.append("    PUSH COL_DEF\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
-        sb.append("    PUSH con_lbl_est\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    CALL fprintf\n");
-        sb.append("    ADD ESP, 8\n");
+        emitirColor(sb, "COL_CYAN");
+        emitirPrint(sb, "con_sec_res");
+        emitirColor(sb, "COL_DEF");
+        emitirPrint(sb, "con_lbl_est");
 
         sb.append("    MOV EAX, [estado]\n");
         sb.append("    CMP EAX, PICO\n");
@@ -533,99 +520,44 @@ public final class GeneradorCodigoObjeto {
         sb.append("    JE _EST_CAIDA\n");
         sb.append("    CMP EAX, INESTABLE\n");
         sb.append("    JE _EST_INES\n");
-        sb.append("    PUSH COL_VERDE\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
+        emitirColor(sb, "COL_VERDE");
         sb.append("    PUSH con_est_norm\n");
         sb.append("    JMP _EST_PRN\n");
         sb.append("_EST_PICO:\n");
-        sb.append("    PUSH COL_ROJO\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
+        emitirColor(sb, "COL_ROJO");
         sb.append("    PUSH con_est_pico\n");
         sb.append("    JMP _EST_PRN\n");
         sb.append("_EST_CAIDA:\n");
-        sb.append("    PUSH COL_CYAN\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
+        emitirColor(sb, "COL_CYAN");
         sb.append("    PUSH con_est_caida\n");
         sb.append("    JMP _EST_PRN\n");
         sb.append("_EST_INES:\n");
-        sb.append("    PUSH COL_AMAR\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
+        emitirColor(sb, "COL_AMAR");
         sb.append("    PUSH con_est_ines\n");
         sb.append("_EST_PRN:\n");
         sb.append("    PUSH dword [con_out_fp]\n");
         sb.append("    CALL fprintf\n");
         sb.append("    ADD ESP, 8\n");
 
-        boolean hayFilas = (programa != null && !programa.actuadores.isEmpty()) || !senalesActivas.isEmpty();
-        if (hayFilas) {
-            sb.append("    PUSH COL_GRIS\n");
-            sb.append("    CALL rt_color\n");
-            sb.append("    ADD ESP, 4\n");
-            sb.append("    PUSH con_tbl_sep\n");
-            sb.append("    PUSH dword [con_out_fp]\n");
-            sb.append("    CALL fprintf\n");
-            sb.append("    ADD ESP, 8\n");
-            sb.append("    PUSH COL_BLAN\n");
-            sb.append("    CALL rt_color\n");
-            sb.append("    ADD ESP, 4\n");
-            sb.append("    PUSH con_tbl_hdr\n");
-            sb.append("    PUSH dword [con_out_fp]\n");
-            sb.append("    CALL fprintf\n");
-            sb.append("    ADD ESP, 8\n");
-            sb.append("    PUSH COL_GRIS\n");
-            sb.append("    CALL rt_color\n");
-            sb.append("    ADD ESP, 4\n");
-            sb.append("    PUSH con_tbl_sep\n");
-            sb.append("    PUSH dword [con_out_fp]\n");
-            sb.append("    CALL fprintf\n");
-            sb.append("    ADD ESP, 8\n");
+        if (tieneActuadores || !senalesActivas.isEmpty()) {
+            emitirColor(sb, "COL_GRIS");
+            emitirPrint(sb, "con_tbl_sep");
+            emitirColor(sb, "COL_BLAN");
+            emitirPrint(sb, "con_tbl_hdr");
+            emitirColor(sb, "COL_GRIS");
+            emitirPrint(sb, "con_tbl_sep");
 
-            if (programa != null && !programa.actuadores.isEmpty()) {
-                sb.append("    PUSH COL_VERDE\n");
-                sb.append("    CALL rt_color\n");
-                sb.append("    ADD ESP, 4\n");
-                for (String act : programa.actuadores) {
-                    String sym = asmSym(act);
-                    sb.append("    PUSH dword [").append(sym).append("]\n");
-                    sb.append("    PUSH con_tipo_act\n");
-                    sb.append("    PUSH con_n_act_").append(sym).append("\n");
-                    sb.append("    PUSH con_tbl_row\n");
-                    sb.append("    PUSH dword [con_out_fp]\n");
-                    sb.append("    CALL fprintf\n");
-                    sb.append("    ADD ESP, 20\n");
-                }
+            if (tieneActuadores) {
+                emitirFilasTabla(sb, programa.actuadores, "COL_VERDE", "con_tipo_act", "con_n_act_");
             }
             if (!senalesActivas.isEmpty()) {
-                sb.append("    PUSH COL_MAG\n");
-                sb.append("    CALL rt_color\n");
-                sb.append("    ADD ESP, 4\n");
-                for (String sen : senalesActivas) {
-                    String sym = asmSym(sen);
-                    sb.append("    PUSH dword [").append(sym).append("]\n");
-                    sb.append("    PUSH con_tipo_sen\n");
-                    sb.append("    PUSH con_n_sen_").append(sym).append("\n");
-                    sb.append("    PUSH con_tbl_row\n");
-                    sb.append("    PUSH dword [con_out_fp]\n");
-                    sb.append("    CALL fprintf\n");
-                    sb.append("    ADD ESP, 20\n");
-                }
+                emitirFilasTabla(sb, senalesActivas, "COL_MAG", "con_tipo_sen", "con_n_sen_");
             }
-            sb.append("    PUSH COL_GRIS\n");
-            sb.append("    CALL rt_color\n");
-            sb.append("    ADD ESP, 4\n");
-            sb.append("    PUSH con_tbl_sep\n");
-            sb.append("    PUSH dword [con_out_fp]\n");
-            sb.append("    CALL fprintf\n");
-            sb.append("    ADD ESP, 8\n");
+            emitirColor(sb, "COL_GRIS");
+            emitirPrint(sb, "con_tbl_sep");
         }
 
-        sb.append("    PUSH COL_DEF\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
+        emitirColor(sb, "COL_DEF");
         sb.append("    POP EBP\n");
         sb.append("    RET\n\n");
 
@@ -633,13 +565,8 @@ public final class GeneradorCodigoObjeto {
         sb.append("rt_con_cerrar:\n");
         sb.append("    PUSH EBP\n");
         sb.append("    MOV EBP, ESP\n");
-        sb.append("    PUSH COL_AMAR\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
-        sb.append("    PUSH con_pausa\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    CALL fprintf\n");
-        sb.append("    ADD ESP, 8\n");
+        emitirColor(sb, "COL_AMAR");
+        emitirPrint(sb, "con_pausa");
         sb.append("    PUSH dword [con_out_fp]\n");
         sb.append("    CALL fflush\n");
         sb.append("    ADD ESP, 4\n");
@@ -657,11 +584,27 @@ public final class GeneradorCodigoObjeto {
         sb.append("    RET\n");
     }
 
+    private void emitirFilasTabla(
+            StringBuilder sb, Iterable<String> vars,
+            String color, String tipoSym, String prefijoNombre) {
+        emitirColor(sb, color);
+        for (String nombre : vars) {
+            String sym = asmSym(nombre);
+            sb.append("    PUSH dword [").append(sym).append("]\n");
+            sb.append("    PUSH ").append(tipoSym).append("\n");
+            sb.append("    PUSH ").append(prefijoNombre).append(sym).append("\n");
+            sb.append("    PUSH con_tbl_row\n");
+            sb.append("    PUSH dword [con_out_fp]\n");
+            sb.append("    CALL fprintf\n");
+            sb.append("    ADD ESP, 20\n");
+        }
+    }
+
     // =============================================================
     //  GRÁFICAS ASCII EN CONSOLA (ONDAS 2D O BARRAS)
     // =============================================================
 
-    private List<OndaInfo> recolectarOndas(Programa programa, TablaCuadruplos optimizada) {
+    private List<OndaInfo> recolectarOndas(Programa programa, Set<String> usadosEnTabla) {
         List<OndaInfo> ondas = new ArrayList<>();
         if (programa == null) return ondas;
         for (Calculo c : programa.todosLosCalculos()) {
@@ -673,17 +616,14 @@ public final class GeneradorCodigoObjeto {
                 case "CUADRADA" -> 2;
                 default -> -1;
             };
-            if (tipoId < 0) continue;
-            if (!seUsaEnTabla(c.destino, optimizada)) continue;
+            if (tipoId < 0 || !usadosEnTabla.contains(c.destino)) continue;
 
             double ampD = parseParamDouble(c, "amplitud", 10.0);
             double freqD = parseParamDouble(c, "frecuencia", 1.0);
             int amp = Math.max(1, (int) Math.round(ampD));
             String freqTxt = (freqD == Math.rint(freqD))
                 ? String.valueOf((long) freqD) : String.valueOf(freqD);
-            // 2 ciclos visibles en 64 columnas (32 cols/ciclo) para máxima nitidez
-            int ciclos = 2;
-            ondas.add(new OndaInfo(c.destino, op, tipoId, amp, freqTxt, ciclos));
+            ondas.add(new OndaInfo(c.destino, op, tipoId, amp, freqTxt));
         }
         return ondas;
     }
@@ -708,13 +648,9 @@ public final class GeneradorCodigoObjeto {
         sb.append("rt_mostrar_graficas:\n");
         sb.append("    PUSH EBP\n");
         sb.append("    MOV EBP, ESP\n");
-        sb.append("    PUSH COL_CYAN\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
-        sb.append("    PUSH con_sec_grf\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    CALL fprintf\n");
-        sb.append("    ADD ESP, 8\n\n");
+        emitirColor(sb, "COL_CYAN");
+        emitirPrint(sb, "con_sec_grf");
+        sb.append("\n");
 
         if (!ondas.isEmpty()) {
             for (int i = 0; i < ondas.size(); i++) {
@@ -723,30 +659,25 @@ public final class GeneradorCodigoObjeto {
                 sb.append("    ; Grafica ").append(i + 1).append(": ").append(o.destino).append("\n");
                 sb.append("    PUSH ").append(col).append("\n");
                 sb.append("    PUSH grf_lbl_").append(i).append("\n");
-                sb.append("    PUSH ").append(o.ciclos).append("\n");
                 sb.append("    PUSH ").append(o.amplitud).append("\n");
                 sb.append("    PUSH ").append(o.tipoId).append("\n");
                 sb.append("    CALL rt_dibujar_onda_ascii\n");
-                sb.append("    ADD ESP, 20\n\n");
+                sb.append("    ADD ESP, 16\n\n");
             }
-        } else {
+        } else if (programa != null) {
             int idx = 0;
-            if (programa != null) {
-                for (Sensor s : programa.sensoresDeclarados) {
-                    emitirLlamadaBarraAscii(sb, asmSym(s.nombre()), idx++, "COL_AZUL", 250);
-                }
-                for (String sen : senalesActivas) {
-                    emitirLlamadaBarraAscii(sb, asmSym(sen), idx++, "COL_MAG", 250);
-                }
-                for (String act : programa.actuadores) {
-                    emitirLlamadaBarraAscii(sb, asmSym(act), idx++, "COL_VERDE", 100);
-                }
+            for (Sensor s : programa.sensoresDeclarados) {
+                emitirLlamadaBarraAscii(sb, asmSym(s.nombre()), idx++, "COL_AZUL", 250);
+            }
+            for (String sen : senalesActivas) {
+                emitirLlamadaBarraAscii(sb, asmSym(sen), idx++, "COL_MAG", 250);
+            }
+            for (String act : programa.actuadores) {
+                emitirLlamadaBarraAscii(sb, asmSym(act), idx++, "COL_VERDE", 100);
             }
         }
 
-        sb.append("    PUSH COL_DEF\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
+        emitirColor(sb, "COL_DEF");
         sb.append("    POP EBP\n");
         sb.append("    RET\n");
 
@@ -768,9 +699,9 @@ public final class GeneradorCodigoObjeto {
     }
 
     /**
-     * Subrutina x86 que dibuja una onda 2D en consola (9 filas x 64 columnas).
+     * Subrutina x86 que dibuja una onda 2D en consola (9 filas x 64 columnas, 2 ciclos).
      * Parámetros: {@code [EBP+8]=tipoId}, {@code [EBP+12]=amplitud},
-     * {@code [EBP+16]=ciclos}, {@code [EBP+20]=ptrTitulo}, {@code [EBP+24]=color}.
+     * {@code [EBP+16]=ptrTitulo}, {@code [EBP+20]=color}.
      */
     private static void emitirSubrutinaOndaAscii(StringBuilder sb) {
         sb.append("\nrt_dibujar_onda_ascii:\n");
@@ -781,10 +712,8 @@ public final class GeneradorCodigoObjeto {
         sb.append("    PUSH EDI\n\n");
 
         // Imprimir título de la onda en su color
-        sb.append("    PUSH dword [EBP+24]\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
-        sb.append("    PUSH dword [EBP+20]\n");
+        emitirColor(sb, "dword [EBP+20]");
+        sb.append("    PUSH dword [EBP+16]\n");
         sb.append("    PUSH grf_titulo_fmt\n");
         sb.append("    PUSH dword [con_out_fp]\n");
         sb.append("    CALL fprintf\n");
@@ -797,19 +726,14 @@ public final class GeneradorCodigoObjeto {
         sb.append("    JGE _OA_FIN\n\n");
 
         // Etiqueta del eje Y en gris
-        sb.append("    PUSH COL_GRIS\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
+        emitirColor(sb, "COL_GRIS");
         sb.append("    CMP EBX, 0\n");
         sb.append("    JE _OA_Y_POS\n");
         sb.append("    CMP EBX, 4\n");
         sb.append("    JE _OA_Y_CERO\n");
         sb.append("    CMP EBX, 8\n");
         sb.append("    JE _OA_Y_NEG\n");
-        sb.append("    PUSH grf_y_vacio\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    CALL fprintf\n");
-        sb.append("    ADD ESP, 8\n");
+        emitirPrint(sb, "grf_y_vacio");
         sb.append("    JMP _OA_COLS\n");
         sb.append("_OA_Y_POS:\n");
         sb.append("    PUSH dword [EBP+12]\n");
@@ -819,10 +743,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("    ADD ESP, 12\n");
         sb.append("    JMP _OA_COLS\n");
         sb.append("_OA_Y_CERO:\n");
-        sb.append("    PUSH grf_y_cero\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    CALL fprintf\n");
-        sb.append("    ADD ESP, 8\n");
+        emitirPrint(sb, "grf_y_cero");
         sb.append("    JMP _OA_COLS\n");
         sb.append("_OA_Y_NEG:\n");
         sb.append("    PUSH dword [EBP+12]\n");
@@ -831,17 +752,14 @@ public final class GeneradorCodigoObjeto {
         sb.append("    CALL fprintf\n");
         sb.append("    ADD ESP, 12\n\n");
 
-        // Bucle interno: EDI = columna (0..63)
+        // Bucle interno: EDI = columna (0..63), 2 ciclos -> fase = EDI & 31
         sb.append("_OA_COLS:\n");
         sb.append("    XOR EDI, EDI\n");
         sb.append("_OA_COL:\n");
         sb.append("    CMP EDI, 64\n");
         sb.append("    JGE _OA_NL\n\n");
 
-        // fase = ((EDI * ciclos * 32) / 64) & 31 = ((EDI * ciclos) >> 1) & 31
         sb.append("    MOV EAX, EDI\n");
-        sb.append("    IMUL EAX, [EBP+16]\n");
-        sb.append("    SHR EAX, 1\n");
         sb.append("    MOV ECX, [EBP+8]     ; 0=SENO, 1=COSENO, 2=CUADRADA\n");
         sb.append("    CMP ECX, 1\n");
         sb.append("    JNE _OA_NO_COS\n");
@@ -889,62 +807,37 @@ public final class GeneradorCodigoObjeto {
         sb.append("    JMP _OA_PUT_BG\n\n");
 
         sb.append("_OA_PUT_STAR:\n");
-        sb.append("    PUSH dword [EBP+24]\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    PUSH 42              ; '*'\n");
-        sb.append("    CALL fputc\n");
-        sb.append("    ADD ESP, 8\n");
+        emitirColor(sb, "dword [EBP+20]");
+        emitirPutc(sb, 42, "'*'");
         sb.append("    JMP _OA_NEXT_C\n\n");
 
         sb.append("_OA_PUT_BAR:\n");
-        sb.append("    PUSH dword [EBP+24]\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    PUSH 124             ; '|'\n");
-        sb.append("    CALL fputc\n");
-        sb.append("    ADD ESP, 8\n");
+        emitirColor(sb, "dword [EBP+20]");
+        emitirPutc(sb, 124, "'|'");
         sb.append("    JMP _OA_NEXT_C\n\n");
 
         sb.append("_OA_PUT_BG:\n");
         sb.append("    CMP EBX, 4\n");
         sb.append("    JE _OA_PUT_DASH\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    PUSH 32              ; ' '\n");
-        sb.append("    CALL fputc\n");
-        sb.append("    ADD ESP, 8\n");
+        emitirPutc(sb, 32, "' '");
         sb.append("    JMP _OA_NEXT_C\n");
         sb.append("_OA_PUT_DASH:\n");
-        sb.append("    PUSH COL_GRIS\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    PUSH 45              ; '-'\n");
-        sb.append("    CALL fputc\n");
-        sb.append("    ADD ESP, 8\n\n");
+        emitirColor(sb, "COL_GRIS");
+        emitirPutc(sb, 45, "'-'");
+        sb.append("\n");
 
         sb.append("_OA_NEXT_C:\n");
         sb.append("    INC EDI\n");
         sb.append("    JMP _OA_COL\n\n");
 
         sb.append("_OA_NL:\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    PUSH 10\n");
-        sb.append("    CALL fputc\n");
-        sb.append("    ADD ESP, 8\n");
+        emitirPutc(sb, 10, null);
         sb.append("    INC EBX\n");
         sb.append("    JMP _OA_FILA\n\n");
 
         sb.append("_OA_FIN:\n");
-        sb.append("    PUSH COL_GRIS\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
-        sb.append("    PUSH grf_eje_x\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    CALL fprintf\n");
-        sb.append("    ADD ESP, 8\n");
+        emitirColor(sb, "COL_GRIS");
+        emitirPrint(sb, "grf_eje_x");
         sb.append("    POP EDI\n");
         sb.append("    POP ESI\n");
         sb.append("    POP EBX\n");
@@ -955,7 +848,7 @@ public final class GeneradorCodigoObjeto {
     /**
      * Subrutina x86 para dibujar una barra horizontal ASCII de 40 columnas.
      * Parámetros: {@code [EBP+8]=valor}, {@code [EBP+12]=ptrEtiqueta},
-     * {@code [EBP+16]=color}, {@code [EBP+20]=escalaMax}.
+     * {@code [EBP+16]=color}, {@code [EBP+20]=escalaMax (>0)}.
      */
     private static void emitirSubrutinaBarraAscii(StringBuilder sb) {
         sb.append("\nrt_dibujar_barra_ascii:\n");
@@ -966,10 +859,6 @@ public final class GeneradorCodigoObjeto {
 
         // llenos = clamp(|valor| * 40 / escalaMax, 0, 40) sin overflow en IMUL
         sb.append("    MOV EBX, [EBP+20]\n");
-        sb.append("    CMP EBX, 0\n");
-        sb.append("    JG _BA_ESC_OK\n");
-        sb.append("    MOV EBX, 100\n");
-        sb.append("_BA_ESC_OK:\n");
         sb.append("    MOV EAX, [EBP+8]\n");
         sb.append("    CMP EAX, 0\n");
         sb.append("    JGE _BA_POS\n");
@@ -994,9 +883,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("_BA_OK:\n");
         sb.append("    MOV EBX, EAX         ; EBX = bloques llenos (0..40)\n\n");
 
-        sb.append("    PUSH COL_DEF\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
+        emitirColor(sb, "COL_DEF");
         sb.append("    PUSH dword [EBP+12]\n");
         sb.append("    PUSH bar_lbl_fmt\n");
         sb.append("    PUSH dword [con_out_fp]\n");
@@ -1009,30 +896,18 @@ public final class GeneradorCodigoObjeto {
         sb.append("    JGE _BA_END\n");
         sb.append("    CMP EDI, EBX\n");
         sb.append("    JGE _BA_EMPTY\n");
-        sb.append("    PUSH dword [EBP+16]\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    PUSH 35              ; '#'\n");
-        sb.append("    CALL fputc\n");
-        sb.append("    ADD ESP, 8\n");
+        emitirColor(sb, "dword [EBP+16]");
+        emitirPutc(sb, 35, "'#'");
         sb.append("    JMP _BA_NEXT\n");
         sb.append("_BA_EMPTY:\n");
-        sb.append("    PUSH COL_GRIS\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    PUSH 46              ; '.'\n");
-        sb.append("    CALL fputc\n");
-        sb.append("    ADD ESP, 8\n");
+        emitirColor(sb, "COL_GRIS");
+        emitirPutc(sb, 46, "'.'");
         sb.append("_BA_NEXT:\n");
         sb.append("    INC EDI\n");
         sb.append("    JMP _BA_LOOP\n\n");
 
         sb.append("_BA_END:\n");
-        sb.append("    PUSH COL_BLAN\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
+        emitirColor(sb, "COL_BLAN");
         sb.append("    PUSH dword [EBP+8]\n");
         sb.append("    PUSH bar_val_fmt\n");
         sb.append("    PUSH dword [con_out_fp]\n");
@@ -1068,16 +943,11 @@ public final class GeneradorCodigoObjeto {
                 }
                 sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
-            case "+", "SUMA" -> {
+            case "+", "SUMA", "-" -> {
+                String instr = "-".equals(op) ? "SUB" : "ADD";
                 sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
                 sb.append("    MOV EBX, ").append(operando(q.arg2)).append("\n");
-                sb.append("    ADD EAX, EBX\n");
-                sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
-            }
-            case "-" -> {
-                sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
-                sb.append("    MOV EBX, ").append(operando(q.arg2)).append("\n");
-                sb.append("    SUB EAX, EBX\n");
+                sb.append("    ").append(instr).append(" EAX, EBX\n");
                 sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
             case "*" -> emitirMultiplicacion(sb, q);
@@ -1112,14 +982,9 @@ public final class GeneradorCodigoObjeto {
                 sb.append("    MOVZX EAX, AL\n");
                 sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
-            case "AND" -> {
+            case "AND", "OR" -> {
                 sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
-                sb.append("    AND EAX, ").append(operando(q.arg2)).append("\n");
-                sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
-            }
-            case "OR" -> {
-                sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
-                sb.append("    OR EAX, ").append(operando(q.arg2)).append("\n");
+                sb.append("    ").append(op).append(" EAX, ").append(operando(q.arg2)).append("\n");
                 sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
             case "NOT" -> {
@@ -1128,15 +993,10 @@ public final class GeneradorCodigoObjeto {
                 sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
             case "GOTO" -> sb.append("    JMP ").append(q.resultado).append("\n");
-            case "JT" -> {
+            case "JT", "JF" -> {
                 sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
                 sb.append("    CMP EAX, 0\n");
-                sb.append("    JNE ").append(q.resultado).append("\n");
-            }
-            case "JF" -> {
-                sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
-                sb.append("    CMP EAX, 0\n");
-                sb.append("    JE ").append(q.resultado).append("\n");
+                sb.append("    ").append("JT".equals(op) ? "JNE " : "JE ").append(q.resultado).append("\n");
             }
             case "PROMEDIO", "MAXIMO", "SENO", "COSENO", "CUADRADA" -> {
                 sb.append("    PUSH ").append(operandoPila(q.arg2)).append("\n");
@@ -1151,7 +1011,6 @@ public final class GeneradorCodigoObjeto {
 
     private void emitirMultiplicacion(StringBuilder sb, Cuadruplo q) {
         String dst = asmSym(q.resultado);
-        // Soportar factor decimal tanto en arg2 como en arg1 (la multiplicación es conmutativa)
         String factorDecimal = null;
         String otroOperando = null;
         if (esDecimal(q.arg2)) {
@@ -1207,7 +1066,6 @@ public final class GeneradorCodigoObjeto {
             sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
             sb.append("    MOV EBX, ").append(operando(q.arg2)).append("\n");
         }
-        // Protección en tiempo de ejecución contra división entre cero
         sb.append("    CMP EBX, 0\n");
         sb.append("    JNE ").append(lblOk).append("\n");
         sb.append("    XOR EAX, EAX\n");
@@ -1237,61 +1095,58 @@ public final class GeneradorCodigoObjeto {
         sb.append("; ============================================================================\n");
 
         for (String op : rutinas) {
+            String nombreRt = "rt_" + op.toLowerCase(Locale.ROOT);
             switch (op) {
-                case "PROMEDIO" -> {
-                    sb.append("\nrt_promedio:\n");
+                case "PROMEDIO", "MAXIMO", "CUADRADA" -> {
+                    sb.append("\n").append(nombreRt).append(":\n");
                     sb.append("    PUSH EBP\n");
                     sb.append("    MOV EBP, ESP\n");
-                    sb.append("    MOV EAX, [EBP+8]     ; valor actual del canal\n");
+                    sb.append("    MOV EAX, [EBP+8]\n");
                     sb.append("    POP EBP\n");
                     sb.append("    RET\n");
                 }
-                case "MAXIMO" -> {
-                    sb.append("\nrt_maximo:\n");
-                    sb.append("    PUSH EBP\n");
-                    sb.append("    MOV EBP, ESP\n");
-                    sb.append("    MOV EAX, [EBP+8]     ; maximo actual en la ventana\n");
-                    sb.append("    POP EBP\n");
-                    sb.append("    RET\n");
-                }
-                case "SENO" -> {
-                    sb.append("\nrt_seno:\n");
+                case "SENO", "COSENO" -> {
+                    sb.append("\n").append(nombreRt).append(":\n");
                     sb.append("    PUSH EBP\n");
                     sb.append("    MOV EBP, ESP\n");
                     sb.append("    PUSH EBX\n");
                     sb.append("    MOV EAX, [EBP+8]     ; amplitud\n");
-                    sb.append("    IMUL EAX, 7          ; aprox entera de sin(45 deg) ~ 0.7\n");
+                    sb.append("    IMUL EAX, 7          ; aprox entera ~ 0.7\n");
                     sb.append("    CDQ\n");
                     sb.append("    MOV EBX, 10\n");
                     sb.append("    IDIV EBX\n");
                     sb.append("    POP EBX\n");
-                    sb.append("    POP EBP\n");
-                    sb.append("    RET\n");
-                }
-                case "COSENO" -> {
-                    sb.append("\nrt_coseno:\n");
-                    sb.append("    PUSH EBP\n");
-                    sb.append("    MOV EBP, ESP\n");
-                    sb.append("    PUSH EBX\n");
-                    sb.append("    MOV EAX, [EBP+8]     ; amplitud\n");
-                    sb.append("    IMUL EAX, 7          ; aprox entera de cos(45 deg) ~ 0.7\n");
-                    sb.append("    CDQ\n");
-                    sb.append("    MOV EBX, 10\n");
-                    sb.append("    IDIV EBX\n");
-                    sb.append("    POP EBX\n");
-                    sb.append("    POP EBP\n");
-                    sb.append("    RET\n");
-                }
-                case "CUADRADA" -> {
-                    sb.append("\nrt_cuadrada:\n");
-                    sb.append("    PUSH EBP\n");
-                    sb.append("    MOV EBP, ESP\n");
-                    sb.append("    MOV EAX, [EBP+8]     ; amplitud (+A en semiciclo positivo)\n");
                     sb.append("    POP EBP\n");
                     sb.append("    RET\n");
                 }
             }
         }
+    }
+
+    // =============================================================
+    //  UTILIDADES DE EMISIÓN Y SÍMBOLOS
+    // =============================================================
+
+    private static void emitirColor(StringBuilder sb, String colorArg) {
+        sb.append("    PUSH ").append(colorArg).append("\n");
+        sb.append("    CALL rt_color\n");
+        sb.append("    ADD ESP, 4\n");
+    }
+
+    private static void emitirPrint(StringBuilder sb, String strArg) {
+        sb.append("    PUSH ").append(strArg).append("\n");
+        sb.append("    PUSH dword [con_out_fp]\n");
+        sb.append("    CALL fprintf\n");
+        sb.append("    ADD ESP, 8\n");
+    }
+
+    private static void emitirPutc(StringBuilder sb, int ascii, String comentario) {
+        sb.append("    PUSH dword [con_out_fp]\n");
+        sb.append("    PUSH ").append(ascii);
+        if (comentario != null) sb.append("              ; ").append(comentario);
+        sb.append("\n");
+        sb.append("    CALL fputc\n");
+        sb.append("    ADD ESP, 8\n");
     }
 
     private String operando(String arg) {
@@ -1358,8 +1213,7 @@ public final class GeneradorCodigoObjeto {
 
     private static String formatoEntero(String num) {
         try {
-            double v = Double.parseDouble(num);
-            return String.valueOf(Math.round(v));
+            return String.valueOf(Math.round(Double.parseDouble(num)));
         } catch (NumberFormatException e) {
             return "0";
         }
@@ -1386,15 +1240,6 @@ public final class GeneradorCodigoObjeto {
     private static boolean esRutinaSenal(String op) {
         return "PROMEDIO".equals(op) || "MAXIMO".equals(op)
             || "SENO".equals(op) || "COSENO".equals(op) || "CUADRADA".equals(op);
-    }
-
-    private static boolean seUsaEnTabla(String nombre, TablaCuadruplos tabla) {
-        for (Cuadruplo q : tabla.cuadruplos()) {
-            if (nombre.equals(q.resultado) || nombre.equals(q.arg1) || nombre.equals(q.arg2)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static String escaparComillas(String s) {
