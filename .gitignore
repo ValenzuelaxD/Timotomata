@@ -15,6 +15,7 @@ javafx-sdk*.zip
 /Recursos/
 
 # ─── IDEs ───
+/.vscode/
 /.idea/
 *.iml
 /.settings/
@@ -22,9 +23,19 @@ javafx-sdk*.zip
 .project
 .sonarlint/
 
-# ─── Sistema operativo ───
+# ─── Código objeto y salidas de SASM / NASM ───
+*.asm
+codigo_objeto/
+*.obj
+*.o
+*.exe
+*.lst
+
+# ─── Herramientas y sistema operativo ───
+/.impeccable/
 .DS_Store
 Thumbs.db
+desktop.ini
 
 # ─── Logs y respaldos ───
 *.log
@@ -34,13 +45,3 @@ Thumbs.db
 node_modules/
 test_input.txt
 
-# ─── Código objeto y salidas de SASM / NASM ───
-    codigo_objeto/
-    *.obj
-    *.o
-    *.exe
-    *.lst
-
-    # ─── Herramientas y sistema ───
-    /.impeccable/
-    desktop.ini

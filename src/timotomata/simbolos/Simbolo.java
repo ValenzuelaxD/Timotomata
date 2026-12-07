@@ -7,27 +7,20 @@ import java.util.Set;
 import timotomata.semantic.TipoSensor;
 
 /**
- * SÍMBOLO — una entrada de la tabla de símbolos.
- *
- * Es la unidad de información que el front-end construye y que las fases
- * posteriores consultan. Antes esta información se reconstruía en tres
- * lugares distintos a partir de la lista de tokens; ahora se declara una vez
- * durante el parseo y se lee.
+ * Entrada de {@link TablaSimbolos} que describe un identificador declarado (sensor, umbral, señal derivada o actuador).
+ * Se construye durante el parseo y es completada con {@link TipoSensor} inferido por {@link timotomata.semantic.AnalizadorSemantico}.
  */
 public class Simbolo {
 
-    /** Categoría del símbolo dentro del lenguaje. */
+    /** Categoría de un símbolo en el lenguaje. */
     public enum Clase {
-        /** Canal físico declarado con `sensor x : TIPO;`. Solo lectura. */
         SENSOR,
-        /** Constante declarada con `umbral x = 220;`. */
         UMBRAL,
-        /** Señal derivada: el destino de un `calcular(origen, op, destino)`. */
         SENAL,
-        /** Salida/actuador declarado con `actuador ventilador;`. */
         ACTUADOR
     }
 
+    // Atributos del símbolo: identidad, tipo físico, valor, trazabilidad y dependencias.
     private final String nombre;
     private final Clase clase;
     private TipoSensor tipo;
@@ -36,6 +29,7 @@ public class Simbolo {
     private int primerUso = 0;
     private final Set<String> origenes = new LinkedHashSet<>();
 
+    /** Crea una entrada de símbolo con su nombre, clase, tipo físico, valor opcional y línea. */
     public Simbolo(String nombre, Clase clase, TipoSensor tipo, Double valor, int linea) {
         this.nombre = nombre;
         this.clase = clase;
@@ -44,84 +38,72 @@ public class Simbolo {
         this.linea = linea;
     }
 
-    // ─── Identidad ───
-
+    /** Devuelve el identificador del símbolo. */
     public String nombre() {
         return nombre;
     }
 
+    /** Devuelve la categoría {@link Clase} del símbolo. */
     public Clase clase() {
         return clase;
     }
 
-    /** Tipo de sensor declarado. {@code null} para umbrales. */
+    /** Devuelve el {@link TipoSensor} asociado al símbolo, o {@code null} si aún no tiene. */
     public TipoSensor tipo() {
         return tipo;
     }
 
-    /**
-     * Fija el tipo de una señal derivada.
-     *
-     * <p>El parseo no puede resolverlo: el destino de un `calcular` hereda la
-     * magnitud física de su origen, y eso solo se sabe cuando ya se conoce la
-     * firma de la operación y el tipo del sensor de entrada. Lo completa la
-     * fase semántica.
-     */
+    /** Asigna el tipo inferido a una señal derivada durante el análisis semántico. */
     public void asignarTipo(TipoSensor tipo) {
         this.tipo = tipo;
     }
 
-    /** Constante, solo para umbrales. */
+    /** Devuelve el valor numérico del símbolo si es un umbral, o {@code null}. */
     public Double valor() {
         return valor;
     }
 
-    /** Línea de la declaración. */
+    /** Devuelve el número de línea donde se declaró el símbolo. */
     public int linea() {
         return linea;
     }
 
-    /**
-     * Nombres de los que este símbolo lee su valor.
-     *
-     * <p>Solo tiene sentido para señales derivadas: cada entrada es una arista
-     * del grafo de flujo de datos. Los sensores tienen el origen físico, que
-     * no es un símbolo del programa, así que la lista queda vacía.
-     */
+    /** Nombres de los símbolos de entrada usados para calcular esta señal derivada. */
     public Set<String> origenes() {
         return Collections.unmodifiableSet(origenes);
     }
 
+    /** Agrega un símbolo de entrada del que depende esta señal derivada. */
     public void agregarOrigen(String nombre) {
         if (nombre != null) origenes.add(nombre);
     }
 
-    /** Línea del primer uso en una expresión, o 0 si nunca se usó. */
+    /** Devuelve la primera línea en la que se usa el símbolo, o {@code 0} si no se usa. */
     public int primerUso() {
         return primerUso;
     }
 
+    /** Indica si el símbolo ha sido referenciado al menos una vez. */
     public boolean usado() {
         return primerUso > 0;
     }
 
+    /** Registra la primera línea de uso del símbolo desde {@link TablaSimbolos}. */
     void registrarUso(int linea) {
         if (this.primerUso == 0) this.primerUso = linea;
     }
 
-    // ─── Presentación ───
-
-    /** Nombre del tipo declarado, o `—` si no aplica. */
+    /** Devuelve la etiqueta del {@link TipoSensor} o un guion si no tiene tipo. */
     public String nombreTipo() {
         return tipo == null ? "—" : tipo.etiqueta();
     }
 
-    /** Unidad física del tipo, o `—` si no aplica. */
+    /** Devuelve la unidad física del {@link TipoSensor} o un guion si no aplica. */
     public String unidad() {
         return tipo == null ? "—" : tipo.unidad();
     }
 
-    /** Valor como texto, o `—` si no aplica. */
+    /** Formatea el valor del umbral como texto o devuelve un guion si no es umbral. */
     public String valorTexto() {
         if (clase != Clase.UMBRAL || valor == null) return "—";
         double v = valor;
@@ -130,6 +112,7 @@ public class Simbolo {
             : String.valueOf(v);
     }
 
+    /** Devuelve una representación textual resumida del símbolo con su clase y tipo. */
     @Override
     public String toString() {
         return nombre + " (" + clase + (tipo == null ? "" : "/" + tipo) + ")";

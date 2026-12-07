@@ -11,45 +11,26 @@ import java.util.Set;
 import timotomata.semantic.TipoSensor;
 
 /**
- * TABLA DE SÍMBOLOS
- * ==================
- *
- * Estructura única que registra lo declarado en el programa y sus atributos.
- *
- * Antes de esta clase, la misma información se derivaba en tres sitios
- * distintos y de forma independiente:
- *
- *   - `AnalizadorSemantico.declaraciones(tokens)` re-leía la lista de tokens
- *     buscando el patrón `SENSOR|UMBRAL` seguido de `ID`;
- *   - `AppController.construirTablaSimbolos()` la volvía a armar para la tabla
- *     de la interfaz;
- *   - `AppController.buscarLineaDeclaracion()` la recorría otra vez.
- *
- * Los tres podían desincronizarse. Ahora se llena una vez, durante el parseo,
- * y todos leen de acá.
- *
- * Conserva el orden de inserción, de modo que la tabla de la interfaz mantiene
- * el orden del programa fuente.
+ * Tabla única de símbolos del programa en orden de declaración, junto con el registro de redeclaraciones.
+ * Poblada por el {@code Parser} y consultada por {@link timotomata.semantic.AnalizadorSemantico},
+ * {@link timotomata.intermedio.GeneradorCuadruplos} y la interfaz.
  */
 public class TablaSimbolos {
 
+    // Mapa de símbolos declarados y registro de redeclaraciones.
     private final Map<String, Simbolo> simbolos = new LinkedHashMap<>();
     private final List<Duplicado> duplicados = new ArrayList<>();
 
-    /**
-     * Re-declaración de un nombre. El símbolo original se conserva en la
-     * tabla; esto solo deja rastro del intento, para que la fase semántica lo
-     * reporte como error.
-     */
+    /** Registro de una redeclaración de nombre para su reporte en la fase semántica. */
     public record Duplicado(String nombre, Simbolo.Clase clase,
                             int lineaOriginal, int lineaRepetida) { }
 
-    /** Nombres declarados más de una vez, en orden de aparición. */
+    /** Devuelve la lista inmutable de redeclaraciones {@link Duplicado} detectadas. */
     public List<Duplicado> duplicados() {
         return Collections.unmodifiableList(duplicados);
     }
 
-    /** Declara un símbolo y avisa si el nombre ya estaba en uso. */
+    /** Inserta un nuevo {@link Simbolo} o registra un {@link Duplicado} si el nombre ya existe. */
     private Simbolo registrar(String nombre, Simbolo.Clase clase,
                               TipoSensor tipo, Double valor, int linea) {
         Simbolo previo = simbolos.get(nombre);
@@ -62,63 +43,27 @@ public class TablaSimbolos {
         return s;
     }
 
-    // =============================================================
-    //  DECLARACIONES
-    // =============================================================
-
-    /**
-     * Registra un canal físico: `sensor voltaje : ELECTRICO;`.
-     *
-     * @return el símbolo creado, o el existente si el nombre ya estaba declarado
-     */
+    /** Registra un símbolo de clase {@link Simbolo.Clase#SENSOR} con su {@link TipoSensor}. */
     public Simbolo declararSensor(String nombre, TipoSensor tipo, int linea) {
         return registrar(nombre, Simbolo.Clase.SENSOR, tipo, null, linea);
     }
 
-    /**
-     * Registra una constante: {@code umbral voltaje_max : ELECTRICO = 220;}.
-     *
-     * <p>El umbral declara su propio tipo, de modo que su valor se verifica
-     * contra la ficha de ese tipo y no contra el nombre de la variable.
-     *
-     * @return el símbolo creado, o el existente si el nombre ya estaba declarado
-     */
+    /** Registra un símbolo de clase {@link Simbolo.Clase#UMBRAL} con su valor numérico. */
     public Simbolo declararUmbral(String nombre, TipoSensor tipo, double valor, int linea) {
         return registrar(nombre, Simbolo.Clase.UMBRAL, tipo, valor, linea);
     }
 
-    /**
-     * Registra una señal derivada: el destino de `calcular(origen, op, destino)`.
-     * Hereda el tipo físico de la operación y del origen, porque la señal
-     * resultante se mide en la misma magnitud que su canal de entrada.
-     *
-     * @return el símbolo creado, o el existente si el nombre ya estaba declarado
-     */
+    /** Registra un símbolo de clase {@link Simbolo.Clase#SENAL} derivada. */
     public Simbolo declararSenal(String nombre, TipoSensor tipo, int linea) {
         return registrar(nombre, Simbolo.Clase.SENAL, tipo, null, linea);
     }
 
-    /** Registra un actuador/salida: {@code actuador ventilador;}. */
+    /** Registra un símbolo de clase {@link Simbolo.Clase#ACTUADOR}. */
     public Simbolo declararActuador(String nombre, int linea) {
         return registrar(nombre, Simbolo.Clase.ACTUADOR, null, null, linea);
     }
 
-    // =============================================================
-    //  FLUJO DE DATOS
-    // =============================================================
-
-    /**
-     * Anota que {@code destino} se calcula a partir de {@code origenes}.
-     *
-     * <p>Cada arista del grafo de flujo de datos se registra acá, una sola vez,
-     * en el momento en que el parser termina de leer el {@code calcular}. El
-     * grafo resultante es lo que la fase semántica usa para verificar el orden
-     * de definición y la ausencia de ciclos, y lo que el futuro generador de
-     * código usará como orden de evaluación.
-     *
-     * @param destino  nombre de la señal resultante (o el canal sobrescrito)
-     * @param origenes nombres de los que se lee; vacío para los generadores
-     */
+    /** Registra las dependencias de entrada ({@code origenes}) de una señal derivada. */
     public void registrarCalculo(String destino, Collection<String> origenes) {
         Simbolo s = simbolos.get(destino);
         if (s == null) return;
@@ -127,12 +72,7 @@ public class TablaSimbolos {
         }
     }
 
-    /**
-     * Grafo de flujo de datos: señal derivada → de qué se lee.
-     *
-     * <p>Solo incluye señales con al menos un origen. Los sensores quedan
-     * fuera porque su origen es físico, no un símbolo del programa.
-     */
+    /** Devuelve el grafo de dependencias de señales derivadas hacia sus orígenes. */
     public Map<String, Set<String>> grafoDependencias() {
         Map<String, Set<String>> g = new LinkedHashMap<>();
         for (Simbolo s : simbolos.values()) {
@@ -143,57 +83,56 @@ public class TablaSimbolos {
         return Collections.unmodifiableMap(g);
     }
 
-    // =============================================================
-    //  CONSULTAS
-    // =============================================================
-
-    /** Busca un símbolo por nombre. {@code null} si no existe. */
+    /** Busca un {@link Simbolo} por nombre o devuelve {@code null} si no existe. */
     public Simbolo buscar(String nombre) {
         return simbolos.get(nombre);
     }
 
-    /** {@code true} si el nombre está declarado. */
+    /** Indica si el identificador ya fue declarado en la tabla. */
     public boolean declarado(String nombre) {
         return simbolos.containsKey(nombre);
     }
 
-    /** Anota que un símbolo se usó en la línea dada. */
+    /** Registra la primera línea de uso de un {@link Simbolo} existente. */
     public void registrarUso(String nombre, int linea) {
         Simbolo s = simbolos.get(nombre);
         if (s != null) s.registrarUso(linea);
     }
 
-    /** Todos los símbolos, en orden de declaración. */
+    /** Devuelve todos los {@link Simbolo} declarados en orden de inserción. */
     public Collection<Simbolo> todos() {
         return Collections.unmodifiableCollection(simbolos.values());
     }
 
-    /** Tipo físico de un símbolo, o {@code null} si no existe o no tiene. */
+    /** Devuelve el {@link TipoSensor} de un símbolo declarado, o {@code null}. */
     public TipoSensor tipoDe(String nombre) {
         Simbolo s = simbolos.get(nombre);
         return s == null ? null : s.tipo();
     }
 
-    /** Valor constante de un símbolo, o {@code null} si no es umbral. */
+    /** Devuelve el valor numérico de un umbral declarado, o {@code null} si no es umbral. */
     public Double valorDe(String nombre) {
         Simbolo s = simbolos.get(nombre);
         return s == null || s.clase() != Simbolo.Clase.UMBRAL ? null : s.valor();
     }
 
+    /** Devuelve la cantidad total de símbolos declarados en la tabla. */
     public int tamano() {
         return simbolos.size();
     }
 
+    /** Indica si la tabla no contiene símbolos declarados. */
     public boolean vacia() {
         return simbolos.isEmpty();
     }
 
+    /** Elimina todos los símbolos y duplicados almacenados en la tabla. */
     public void limpiar() {
         simbolos.clear();
         duplicados.clear();
     }
 
-    /** Volcado legible, para el panel de la interfaz. */
+    /** Imprime la tabla de símbolos formateada en la salida estándar. */
     public void imprimir() {
         System.out.println("Tabla de simbolos (" + simbolos.size() + ")");
         for (Simbolo s : simbolos.values()) {

@@ -7,113 +7,26 @@ import timotomata.parser.ast.*;
 import timotomata.simbolos.Simbolo;
 import timotomata.simbolos.TablaSimbolos;
 
-// Intervalo es un record anidado dentro de Intervalos; el analizador vive en
-// el mismo paquete, asi que alcanza con importar el record.
 import timotomata.semantic.Intervalos.Intervalo;
 
 /**
- * ANÁLISIS SEMÁNTICO DEL LENGUAJE TIMOTOMATA
- * ==========================================
- *
- * Se ejecuta después del parser, sobre el AST y sobre la tabla de símbolos
- * que este construyó. Ya no re-escanea la lista de tokens para deducir las
- * declaraciones: la tabla es la única fuente de verdad.
- *
-* <h2>Errores semánticos propios</h2>
- * <ol>
- *   <li>1. Sensor y umbral con el mismo nombre (colisión de tipos)</li>
- *   <li>2. Declaración duplicada de sensor, umbral o señal</li>
- *   <li>3. Sensor usado como umbral (límite fijo de una condición)</li>
- *   <li>4. Umbral usado como sensor (objetivo de calcular() o de CON=...)</li>
- *   <li>5. Rango mínimo/máximo inválido (min &gt;= max)</li>
- *   <li>6. Diferencia entre máximo y mínimo insuficiente</li>
- *   <li>7. Estado incompatible con el rango (PICO en caída / CAIDA en pico)</li>
- *   <li>8. Reglas contradictorias (se solapan y asignan estados distintos)</li>
- *   <li>9. Magnitudes mezcladas dentro de una expresión de {@code calcular}</li>
- *   <li>10. Parámetros físicamente inválidos (frecuencia, ventana, amplitud)</li>
- *   <li>11. Combinación de magnitudes incompatibles en SUMA(CON=...)</li>
- * </ol>
- *
- * <h2>Reglas genéricas</h2>
- * <ol start="13">
- *   <li>13. Variable o identificador no declarado</li>
- *   <li>14. Incompatibilidad de tipos entre sensores de magnitud distinta</li>
- *   <li>15. Firma incorrecta de la llamada a {@code calcular()}</li>
- *   <li>16. División entre cero constante</li>
- * </ol>
- *
- * <h2>Tipos de sensor declarados</h2>
- * <ol start="17">
- *   <li>17. Umbral fuera del rango representable por el transductor</li>
- *   <li>18. {@code FRECUENCIA=} por encima de la banda del sensor</li>
- *   <li>19. {@code VENTANA=} por debajo del mínimo físico del tipo</li>
- *   <li>20. Tipo de sensor ausente en una referencia</li>
- * </ol>
- *
- * <h2>Reglas de flujo de datos</h2>
- * <ol start="21">
- *   <li>21. Orden de definición: una señal usada antes de su {@code calcular}</li>
- *   <li>22. Autodependencia: el destino también aparece en la expresión</li>
- *   <li>23. Umbral de otra magnitud en la comparación</li>
- * </ol>
- *
- * <p>Las reglas 3, 14, 16 y 23 recorren las comparaciones hoja de la condición
- * en vez de la condición entera. Desde que existen {@code Y}, {@code O} y
- * {@code NO} eso no es un detalle: {@code voltaje > vmax y temp > tmax} junta
- * dos magnitudes en la misma línea sin que haya nada malo en ello, y agrupar
- * por toda la línea las marcaría como error.
- *
- * <p>Las reglas 18 y 19 existían solo de forma parcial contra una constante
- * global ({@code FRECUENCIA_MUESTREO = 1.0}) que no pertenecía al lenguaje.
- * Ahora se comparan contra la ficha técnica del tipo declarado, que sí.
- *
- * <p>La 9 es la 11 aplicada a las expresiones: es la única que revisa que una
- * expresión de {@code calcular} mida en una sola magnitud. Antes se numeraba 27
- * y se añadió al margen; ocupa este hueco porque la serie del documento se
- * saltaba el 9.
- *
- * <p>La 12 ("programa terminado de forma inválida") queda omitida porque el
- * lenguaje ya no tiene sentencia {@code FIN}.
- *
- * <p>El analizador solo reporta defectos. Lo que un programa deja
- * deliberadamente fuera —la banda de operación normal, entre el mínimo y el
- * máximo de un sensor— no se reporta: el sistema se comporta como se le pide
- * y no dispara nada, y eso no es un error del código.
+ * Valida las reglas semánticas de Timotomata sobre el AST {@link Programa} construido por el {@code Parser}.
+ * Completa tipos inferidos en {@link TablaSimbolos} y utiliza {@link TipoSensor} e {@link Intervalos} para
+ * verificar declaraciones, compatibilidad de magnitudes, física de sensores, flujo de datos y bloques.
  */
 public class AnalizadorSemantico {
 
     /** Margen mínimo exigido entre el máximo y el mínimo de un sensor. */
     public static final double MARGEN_SEGURIDAD = 10.0;
 
-    // =============================================================
-    //  PUNTO DE ENTRADA
-    // =============================================================
-
-    /**
-     * Corre todas las reglas y devuelve los errores.
-     *
-     * <p>El analizador solo reporta defectos. Lo que el programa deja
-     * deliberadamente fuera —la banda de operación normal, entre el mínimo y
-     * el máximo de un sensor— no se reporta: se comporta como se le pide y no
-     * dispara nada, y eso no es un error del código.
-     *
-     * @param tokens los tokens del programa; se reserva para las fases
-     *               posteriores y hoy no lo consulta ninguna regla
-     */
+    /** Ejecuta todas las validaciones semánticas sobre el programa y devuelve los errores ordenados por línea. */
     public List<String> analizar(Programa programa, List<Token> tokens) {
         List<String> errores = new ArrayList<>();
         if (programa == null) return errores;
-
-        // Un documento vacío, o que solo tiene comentarios, no es un programa:
-        // todavía no hay nada escrito. Se sale antes de correr nada. Hoy ninguna
-        // regla dispararía sobre un programa vacío —todas recorren colecciones
-        // vacías—, así que la guarda no cambia el resultado; lo que evita es que
-        // la siguiente regla que exija una declaración reporte un error sobre un
-        // documento que el usuario acaba de abrir o de vaciar.
         if (esProgramaVacio(programa)) return errores;
 
+        // Resuelve tipos inferidos y valida el periodo de muestreo
         TablaSimbolos simbolos = programa.simbolos;
-
         resolverTiposDeSenales(programa);
 
         if (programa.muestreo != null && programa.muestreo <= 0.0) {
@@ -121,6 +34,7 @@ public class AnalizadorSemantico {
                 + " s) debe ser estrictamente mayor que 0.");
         }
 
+        // Ejecuta todas las reglas semánticas y ordena los errores por línea
         regla1Colision(simbolos, errores);
         regla2Duplicadas(simbolos, errores);
         regla3SensorComoUmbral(programa, errores);
@@ -147,14 +61,17 @@ public class AnalizadorSemantico {
         return errores;
     }
 
+    /** Agrega un error semántico formateado con su número de línea a la lista de errores. */
     private void err(List<String> errores, int linea, String mensaje) {
         errores.add("Error semantico en linea " + linea + ": " + mensaje);
     }
 
+    /** Ordena la lista de errores semánticos de forma ascendente por número de línea. */
     private void ordenarPorLinea(List<String> errores) {
         errores.sort(Comparator.comparingInt(this::lineaDe));
     }
 
+    /** Extrae el número de línea contenido en un mensaje de error semántico. */
     private int lineaDe(String error) {
         int i = error.toLowerCase().indexOf("en linea ");
         if (i < 0) return 0;
@@ -168,35 +85,17 @@ public class AnalizadorSemantico {
         }
     }
 
-    // =============================================================
-    //  RESOLUCIÓN DE TIPOS DE LAS SEÑALES DERIVADAS
-    // =============================================================
-
-    /**
-     * Una señal derivada (`calcular(origen, op, destino)`) se mide en la misma
-     * magnitud física que su origen, así que hereda su tipo declarado.
-     *
-     * <p>El parseo no puede resolverlo porque la firma de la operación aún no
-     * se conoce cuando se declara el destino; por eso se completa acá, antes
-     * de correr cualquier verificación que dependa del tipo.
-     *
-     * <p>Solo se hereda de un canal o de otra señal. Un umbral sí declara un
-     * tipo, pero no es un canal físico: no hay transductor detrás. La regla 4
-     * ya marca leer de un umbral como error, y si la señal heredara su tipo
-     * pasaría inadvertida y quedaría sin verificar. Que se quede sin tipo hace
-     * que la regla 20 la señale por separado.
-     */
+    /** Infiere el tipo físico de las señales derivadas a partir de su canal o expresión de entrada. */
     private void resolverTiposDeSenales(Programa programa) {
         List<Calculo> todos = todosLosCalculos(programa);
         boolean cambio;
+        // Itera hasta punto fijo propagando tipos desde entradas hacia señales destino
         do {
             cambio = false;
             for (Calculo c : todos) {
                 Simbolo destino = programa.simbolos.buscar(c.destino);
                 if (destino == null || destino.tipo() != null) continue;
 
-                // El tipo sale de lo que la transformación lee: para una operación,
-                // de su CON=; para una expresión, de las variables que aparecen.
                 TipoSensor t = tipoDeLectura(c, programa);
                 if (t != null) {
                     destino.asignarTipo(t);
@@ -206,20 +105,12 @@ public class AnalizadorSemantico {
         } while (cambio);
     }
 
+    /** Devuelve todos los nodos {@link Calculo} del {@link Programa}, incluidos los de bloques. */
     private List<Calculo> todosLosCalculos(Programa programa) {
         return programa.todosLosCalculos();
     }
 
-    /**
-     * Magnitud física que lee o declara un cálculo, o {@code null}.
-     *
-     * <p>Para una expresión son las variables que aparecen. Para una operación
-     * es su {@code CON=}, incluido el de los generadores: ahí el {@code CON=} no
-     * es una dependencia de datos —un {@code SENO} no lee el canal— sino la
-     * declaración de *qué magnitud* representa la onda. Sin eso la señal
-     * no tendría unidad, y las reglas 17 a 19 no tendrían contra qué
-     * verificar la frecuencia.
-     */
+    /** Obtiene el {@link TipoSensor} de entrada de un {@link Calculo} consultando {@link TablaSimbolos}. */
     private TipoSensor tipoDeLectura(Calculo c, Programa programa) {
         if (c.esExpresion()) {
             for (String v : Expressiones.variables(c.expresion)) {
@@ -234,19 +125,7 @@ public class AnalizadorSemantico {
         return esMedible(s) ? s.tipo() : null;
     }
 
-    /**
-     * ¿La señal la produce un generador de onda?
-     *
-     * <p>Un {@code SENO}, {@code COSENO} o {@code CUADRADA} construye su valor a
-     * partir del reloj, no leyendo un canal. Su {@code CON=} no es una dependencia
-     * de datos: declara <i>qué magnitud</i> representa la onda, y es lo que permite
-     * verificar la frecuencia contra la banda y contra la Nyquist.
-     *
-     * <p>Las señales de este tipo quedan fuera de la regla 20 porque su tipo
-     * depende de que el generador traiga su {@code CON=}, y si no lo trae es la
-     * regla 15 la que lo dice, con un mensaje que explica qué escribir. Anunciarlo
-     * dos veces por el mismo error solo hace más ruidoso el diagnóstico.
-     */
+    /** Indica si la señal proviene de un generador de onda (SENO, COSENO o CUADRADA). */
     private boolean esSintetica(Programa programa, String nombre) {
         for (Calculo c : todosLosCalculos(programa)) {
             if (!nombre.equals(c.destino)) continue;
@@ -256,12 +135,13 @@ public class AnalizadorSemantico {
         return false;
     }
 
-    /** Nombres que designan un canal medible (sensor o señal derivada). */
+    /** Indica si un {@link Simbolo} corresponde a un sensor físico o a una señal derivada. */
     private boolean esMedible(Simbolo s) {
         return s != null
             && (s.clase() == Simbolo.Clase.SENSOR || s.clase() == Simbolo.Clase.SENAL);
     }
 
+    /** Recolecta los nombres de todos los sensores y señales medibles de {@link TablaSimbolos}. */
     private Set<String> medibles(Programa programa) {
         Set<String> r = new LinkedHashSet<>();
         for (Simbolo s : programa.simbolos.todos()) {
@@ -270,20 +150,7 @@ public class AnalizadorSemantico {
         return r;
     }
 
-    // =============================================================
-    //  PROGRAMA VACÍO Y RELOJ DEL MUESTREO
-    // =============================================================
-
-    /**
-     * Si el programa no declara absolutamente nada, todavía no hay programa:
-     * el editor está vacío o solo tiene comentarios. No es un defecto del
-     * código, así que ninguna regla debe reportar sobre él.
-     *
-     * <p>Se mira cada una de las siete cosas que puede contener una sentencia
-     * —sensores, umbrales, reglas, cálculos, el reloj, {@code estado} y
-     * {@code sino}. Basta con que haya una para que el programa se considere
-     * escrito: a partir de ahí, lo que falte sí es un defecto real.
-     */
+    /** Comprueba si el {@link Programa} no contiene declaraciones, sentencias ni configuraciones. */
     private static boolean esProgramaVacio(Programa programa) {
         return programa.sensoresDeclarados.isEmpty()
             && programa.umbrales.isEmpty()
@@ -296,11 +163,9 @@ public class AnalizadorSemantico {
             && programa.estadoPorDefecto == null;
     }
 
-    // =============================================================
-    //  BLOQUES ESTRUCTURADOS Y ACTUADORES
-    // =============================================================
-
+    /** Regla 25: prohíbe operar aritméticamente o comparar numéricamente con 'estado' y literales de estado. */
     private void regla25UsoInvalidoDeEstado(Programa programa, List<String> errores) {
+        // Revisa expresiones de calcular(), condiciones de reglas y sentencias estructuradas
         for (Calculo c : todosLosCalculos(programa)) {
             if (c.esExpresion() && contieneEstado(c.expresion)) {
                 err(errores, c.linea, "no se pueden usar 'estado' ni literales de estado"
@@ -317,6 +182,7 @@ public class AnalizadorSemantico {
         }
     }
 
+    /** Valida recursivamente que una {@link Sentencia} no opere indebidamente con {@code estado}. */
     private void validarEstadoEnSentencia(Sentencia s, List<String> errores) {
         if (s == null) return;
         if (s instanceof AsignacionActuador a) {
@@ -335,6 +201,7 @@ public class AnalizadorSemantico {
         }
     }
 
+    /** Verifica que {@code estado} y sus literales solo se comparen con {@code ==} o {@code !=} en {@link Condicion}. */
     private void validarEstadoEnCondicion(Condicion cond, int linea, List<String> errores) {
         if (cond == null) return;
         if (cond instanceof Comparacion comp) {
@@ -349,6 +216,7 @@ public class AnalizadorSemantico {
                 err(errores, linea, "no se puede operar aritmeticamente con 'estado' o literales de estado.");
                 return;
             }
+            // Si algún lado es estado puro, exige == o != contra otro estado
             if (izqEsEstadoPuro || derEsEstadoPuro) {
                 if (!("==".equals(comp.operador) || "!=".equals(comp.operador))) {
                     err(errores, linea, "operador '" + comp.operador + "' invalido para comparar estados:"
@@ -367,6 +235,7 @@ public class AnalizadorSemantico {
         }
     }
 
+    /** Indica si una {@link Expresion} contiene referencias a {@link EstadoActual} o {@link LiteralEstado}. */
     private static boolean contieneEstado(Expresion e) {
         if (e == null) return false;
         if (e instanceof EstadoActual || e instanceof LiteralEstado) return true;
@@ -376,6 +245,7 @@ public class AnalizadorSemantico {
         return false;
     }
 
+    /** Regla 24: valida declaración de actuadores, tipos y división entre cero en bloques estructurados. */
     private void regla24BloquesYActuadores(Programa programa, List<String> errores) {
         for (Sentencia s : programa.sentencias) {
             if (s instanceof SiBloque || s instanceof AsignacionActuador) {
@@ -384,10 +254,12 @@ public class AnalizadorSemantico {
         }
     }
 
+    /** Valida actuadores, condiciones y expresiones dentro de sentencias estructuradas del AST. */
     private void validarSentenciaEstructurada(
             Sentencia s, Programa programa, List<String> errores) {
         if (s == null) return;
         if (s instanceof AsignacionActuador a) {
+            // Verifica que el destino exista y sea ACTUADOR antes de validar la expresión
             Simbolo dst = programa.simbolos.buscar(a.actuador);
             if (dst == null) {
                 err(errores, a.linea, "actuador '" + a.actuador
@@ -411,6 +283,7 @@ public class AnalizadorSemantico {
         }
     }
 
+    /** Verifica identificadores y compatibilidad de {@link TipoSensor} en una {@link Condicion} de bloque. */
     private void validarCondicionEnBloque(
             Condicion cond, int linea, Programa programa, List<String> errores) {
         if (cond == null) return;
@@ -431,9 +304,12 @@ public class AnalizadorSemantico {
         }
     }
 
+    /** Valida declaraciones, magnitudes compatibles y división entre cero en una {@link Expresion} de bloque. */
     private void validarExpresionEnBloque(
             Expresion e, int linea, Programa programa, List<String> errores) {
         if (e == null) return;
+
+        // Verifica declaraciones y recolecta magnitudes físicas presentes
         Map<TipoSensor, String> tiposEnExpr = new LinkedHashMap<>();
         for (String v : Expressiones.variables(e)) {
             Simbolo s = programa.simbolos.buscar(v);
@@ -444,6 +320,8 @@ public class AnalizadorSemantico {
                 tiposEnExpr.putIfAbsent(s.tipo(), v);
             }
         }
+
+        // Reporta mezcla de magnitudes incompatibles y divisiones entre cero
         if (tiposEnExpr.size() > 1) {
             Iterator<Map.Entry<TipoSensor, String>> it = tiposEnExpr.entrySet().iterator();
             Map.Entry<TipoSensor, String> a = it.next();
@@ -455,6 +333,7 @@ public class AnalizadorSemantico {
         verificarDivCeroEnBloque(e, linea, errores);
     }
 
+    /** Detecta divisiones entre cero constantes dentro de una {@link Expresion} de bloque. */
     private void verificarDivCeroEnBloque(Expresion e, int linea, List<String> errores) {
         if (e instanceof Binaria b) {
             if ("/".equals(b.operador)) {
@@ -472,6 +351,7 @@ public class AnalizadorSemantico {
         }
     }
 
+    /** Evalúa expresiones aritméticas puramente numéricas sin variables y devuelve su valor o {@code null}. */
     private static Double evaluarConstanteSimple(Expresion e) {
         if (e instanceof Numero n) return n.valor;
         if (e instanceof Negacion n) {
@@ -497,6 +377,7 @@ public class AnalizadorSemantico {
         return null;
     }
 
+    /** Devuelve el primer {@link TipoSensor} encontrado entre las variables de una {@link Expresion}. */
     private TipoSensor primerTipoDeExpresion(Expresion e, Programa programa) {
         for (String v : Expressiones.variables(e)) {
             Simbolo s = programa.simbolos.buscar(v);
@@ -505,31 +386,13 @@ public class AnalizadorSemantico {
         return null;
     }
 
-    /**
-     * Frecuencia de muestreo efectiva del programa, en Hz.
-     *
-     * <p>Devuelve 0 cuando el reloj no está declarado o no es positivo: es lo
-     * que las reglas 18 y 19 usan como Nyquist del programa, y sin reloj no hay
-     * contra qué validar una {@code FRECUENCIA=}.
-     */
+    /** Calcula la frecuencia de muestreo en Hz a partir del periodo declarado en {@link Programa}. */
     private double frecuenciaMuestreo(Programa programa) {
         return programa.muestreo == null || programa.muestreo <= 0
             ? 0.0 : 1.0 / programa.muestreo;
     }
 
-    // =============================================================
-    //  REGLA 1 — Sensor y umbral con el mismo nombre
-    // =============================================================
-
-    /**
-     * Colisión de tipos: el mismo identificador declarado con dos clases
-     * distintas —por ejemplo, como sensor y como umbral—.
-     *
-     * <p>La tabla de símbolos conserva la primera declaración, así que la
-     * colisión no se ve comparando símbolos: se ve en los reintentos de
-     * declaración que quedaron registrados, comparando la clase del símbolo
-     * guardado con la clase que se intentó declarar.
-     */
+    /** Regla 1: reporta colisión de clases cuando un mismo nombre se declara con dos categorías distintas. */
     private void regla1Colision(TablaSimbolos simbolos, List<String> errores) {
         for (TablaSimbolos.Duplicado d : simbolos.duplicados()) {
             Simbolo guardado = simbolos.buscar(d.nombre());
@@ -541,11 +404,7 @@ public class AnalizadorSemantico {
         }
     }
 
-    // =============================================================
-    //  REGLA 2 — Declaración duplicada
-    // =============================================================
-
-    /** Re-declaración del mismo nombre con la misma clase. */
+    /** Regla 2: reporta redeclaración de un identificador con la misma clase. */
     private void regla2Duplicadas(TablaSimbolos simbolos, List<String> errores) {
         for (TablaSimbolos.Duplicado d : simbolos.duplicados()) {
             Simbolo guardado = simbolos.buscar(d.nombre());
@@ -556,26 +415,11 @@ public class AnalizadorSemantico {
         }
     }
 
-    // =============================================================
-    //  REGLA 3 — Sensor usado como umbral
-    // =============================================================
-
-    /**
-     * En una condición, la expresión de la derecha es el límite fijo. Un canal
-     * medible se mide, no fija límites: si la derecha lo referencia, es un
-     * error. La detección ya no depende del nombre sino de la clase del
-     * símbolo.
-     */
+    /** Regla 3: impide usar un sensor físico en el lado derecho de una comparación como umbral fijo. */
     private void regla3SensorComoUmbral(Programa programa, List<String> errores) {
         for (Regla r : programa.reglas) {
             for (Comparacion cond : comparaciones(r.condicion)) {
                 for (String var : Expressiones.variables(cond.derecha)) {
-                    // Solo los canales físicos. Una señal derivada sí puede
-                    // fijar un límite: `vibracion > referencia * 1.5` compara
-                    // contra una forma de onda conocida, y es exactamente el
-                    // tipo de comparación que un sistema de monitoreo quiere
-                    // hacer. Lo que no tiene sentido es poner un transductor
-                    // a la derecha, porque no se mide, se lee.
                     Simbolo s = programa.simbolos.buscar(var);
                     if (s == null || s.clase() != Simbolo.Clase.SENSOR) continue;
                     err(errores, r.linea, "el sensor '" + var
@@ -587,17 +431,11 @@ public class AnalizadorSemantico {
         }
     }
 
-    // =============================================================
-    //  REGLA 4 — Umbral usado como sensor
-    // =============================================================
-
+    /** Regla 4: impide usar un umbral como canal de entrada en {@code CON=...} de {@code calcular()}. */
     private void regla4UmbralComoSensor(Programa programa, List<String> errores) {
         TablaSimbolos simbolos = programa.simbolos;
         Set<String> medibles = medibles(programa);
         for (Calculo c : todosLosCalculos(programa)) {
-            // El canal de entrada ya no es un argumento sino un CON=, y es el
-            // único sitio por el que una operación puede leer. La comprobación
-            // de los parametros cubre las dos formas por igual.
             for (Parametro p : c.parametros) {
                 if (!"con".equalsIgnoreCase(p.nombre)) continue;
                 if (!medibles.contains(p.valor)) {
@@ -612,15 +450,7 @@ public class AnalizadorSemantico {
         }
     }
 
-    // =============================================================
-    //  REGLAS 5 y 6 — Rango mínimo/máximo
-    // =============================================================
-
-    /**
-     * Busca el umbral mínimo y el máximo de un sensor aceptando las variantes
-     * {@code S_min}, {@code min_S} y {@code minS}, sin distinguir
-     * mayúsculas. Es la convención de nombres del lenguaje.
-     */
+    /** Busca los umbrales mínimo y máximo asociados a un sensor según la convención de nombres. */
     private double[] buscarRango(String sensor, Programa programa) {
         String min = buscarUmbral(sensor, "min", programa);
         String max = buscarUmbral(sensor, "max", programa);
@@ -631,11 +461,12 @@ public class AnalizadorSemantico {
         return new double[]{vMin, vMax};
     }
 
+    /** Busca en {@link Programa} el nombre del umbral asociado a un sensor según el prefijo dado. */
     private String buscarUmbral(String sensor, String prefijo, Programa programa) {
         String[] variantes = {
-            sensor + "_" + prefijo,          // voltaje_min
-            prefijo + "_" + sensor,          // min_voltaje
-            prefijo + sensor                 // minvoltaje
+            sensor + "_" + prefijo,
+            prefijo + "_" + sensor,
+            prefijo + sensor
         };
         for (String nombre : programa.umbrales.keySet()) {
             for (String v : variantes) {
@@ -645,6 +476,7 @@ public class AnalizadorSemantico {
         return null;
     }
 
+    /** Reglas 5 y 6: verifica que min < max y que la diferencia cumpla {@link #MARGEN_SEGURIDAD}. */
     private void reglas5y6Rango(Programa programa, List<String> errores) {
         for (Sensor s : programa.sensoresDeclarados) {
             double[] rango = buscarRango(s.nombre(), programa);
@@ -666,10 +498,7 @@ public class AnalizadorSemantico {
         }
     }
 
-    // =============================================================
-    //  REGLA 7 — Estado incompatible con el rango detectado
-    // =============================================================
-
+    /** Regla 7: detecta asignación de PICO en condición de caída ({@code <, <=}) o CAIDA en pico ({@code >, >=}). */
     private void regla7EstadoIncompatible(Programa programa, List<String> errores) {
         for (Regla r : programa.reglas) {
             Comparacion cond = condicionRelacional(r);
@@ -689,38 +518,20 @@ public class AnalizadorSemantico {
         }
     }
 
-    // =============================================================
-    //  REGLA 8 — Reglas de sensores contradictorias
-    // =============================================================
-
-    /**
- * Comparación simple de una regla, o {@code null}.
- *
- * <p>Solo la devuelve si la condición es exactamente una comparación. Con
- * conectores o negaciones ya no hay un único intervalo que la describa, y las
- * reglas que razonan sobre intervalos —la 7 y la 8— no tienen nada que decir.
- * No es que se las saltee por comodidad: una condición compuesta no se puede
- * reducir a un intervalo sin.expandirla por De Morgan, que es trabajo de la
- * fase de análisis de estados alcanzables.
- */
+    /** Devuelve la {@link Comparacion} relacional simple de una {@link Regla}, o {@code null} si es compuesta. */
     private Comparacion condicionRelacional(Regla r) {
         return r.condicion instanceof Comparacion c && esRelacional(c.operador)
             ? c : null;
     }
 
-    /**
-     * Todas las comparaciones hoja de una condición, en orden de aparición.
-     *
-     * <p>Las reglas que solo necesitan saber qué se lee —la 13, la 14, la 23—
-     * sí pueden trabajar con condiciones compuestas, y lo hacen con esta
-     * lista en lugar de con la condición entera.
-     */
+    /** Extrae todas las hojas {@link Comparacion} presentes dentro de una {@link Condicion}. */
     private List<Comparacion> comparaciones(Condicion c) {
         List<Comparacion> r = new ArrayList<>();
         recogerComparaciones(c, r);
         return r;
     }
 
+    /** Recorre recursivamente una {@link Condicion} acumulando sus nodos {@link Comparacion}. */
     private void recogerComparaciones(Condicion c, List<Comparacion> acc) {
         if (c instanceof Comparacion comp) {
             acc.add(comp);
@@ -732,16 +543,19 @@ public class AnalizadorSemantico {
         }
     }
 
+    /** Indica si el operador corresponde a una comparación relacional estándar. */
     private static boolean esRelacional(String op) {
         return ">".equals(op) || "<".equals(op) || "==".equals(op)
             || ">=".equals(op) || "<=".equals(op) || "!=".equals(op);
     }
 
-    /** Regla reducida a "variable + intervalo de valores que la cumplen". */
+    /** Regla simple proyectada a su variable y conjunto de intervalos que la satisfacen. */
     private static class CondicionReducida {
+        // Datos de la regla proyectada: nodo origen, variable e intervalos.
         final Regla regla;
         final String variable;
         final List<Intervalo> intervalos;
+        /** Crea una condición reducida asociando una {@link Regla} con su variable y lista de {@link Intervalo}. */
         CondicionReducida(Regla regla, String variable, List<Intervalo> intervalos) {
             this.regla = regla;
             this.variable = variable;
@@ -749,8 +563,10 @@ public class AnalizadorSemantico {
         }
     }
 
+    /** Regla 8: detecta reglas sobre la misma variable cuyos intervalos se solapan y asignan estados distintos. */
     private void regla8ReglasContradictorias(Programa programa,
                                              List<String> errores) {
+        // Proyecta cada regla simple sobre una variable y constante a sus intervalos
         List<CondicionReducida> condiciones = new ArrayList<>();
         for (Regla r : programa.reglas) {
             Comparacion cond = condicionRelacional(r);
@@ -764,6 +580,7 @@ public class AnalizadorSemantico {
             condiciones.add(new CondicionReducida(r, var.nombre, ivs));
         }
 
+        // Compara pares de reglas sobre la misma variable para detectar solapamientos contradictorios
         for (int i = 0; i < condiciones.size(); i++) {
             for (int j = i + 1; j < condiciones.size(); j++) {
                 CondicionReducida a = condiciones.get(i);
@@ -781,10 +598,7 @@ public class AnalizadorSemantico {
         }
     }
 
-    // =============================================================
-    //  REGLA 10 — Parámetros de simulación físicamente inválidos
-    // =============================================================
-
+    /** Regla 10: valida positividad de frecuencia y ventana, y que la amplitud no exceda el rango del sensor. */
     private void regla10ParametrosInvalidos(Programa programa,
                                             List<String> errores) {
         for (Calculo c : todosLosCalculos(programa)) {
@@ -793,6 +607,7 @@ public class AnalizadorSemantico {
                 Double valor = numero(p.valor);
                 if (valor == null) continue;
 
+                // Valida positividad de frecuencia/ventana y límite de amplitud contra el sensor
                 switch (nombre) {
                     case "frecuencia" -> {
                         if (valor <= 0) {
@@ -807,8 +622,6 @@ public class AnalizadorSemantico {
                         }
                     }
                     case "amplitud" -> {
-                        // La amplitud se mide contra el rango del sensor que
-                        // alimenta el generador, si lo hay.
                         String canal = c.canal();
                         double[] rango = canal == null
                             ? null : buscarRango(canal, programa);
@@ -825,10 +638,7 @@ public class AnalizadorSemantico {
         }
     }
 
-    // =============================================================
-    //  REGLA 11 — Combinación de magnitudes incompatibles en SUMA
-    // =============================================================
-
+    /** Regla 11: impide combinar canales de distinta magnitud física en {@code SUMA(CON=...)}. */
     private void regla11Magnitudes(Programa programa, List<String> errores) {
         Set<String> medibles = medibles(programa);
         for (Calculo c : todosLosCalculos(programa)) {
@@ -845,27 +655,7 @@ public class AnalizadorSemantico {
         }
     }
 
-    // =============================================================
-    //  REGLA 9 — Magnitudes mezcladas dentro de una expresión
-    // =============================================================
-
-    /**
-     * Una expresión de {@code calcular} tiene que medir en una sola magnitud.
-     *
-     * <p>Es la regla 11 aplicada a las expresiones. {@code SUMA} ya tenía su
-     * comprobación, y la regla 14 cubre cada lado de cada comparación, pero
-     * {@code calcular(v + t, mezcla)} se quedaba en silencio: el destino
-     * heredaba el tipo de la primera variable con tipo —volts— y la suma sin
-     * unidad pasaba por buena.
-     *
-     * <p>No es un caso raro. Sumar un voltaje con una temperatura es
-     * exactamente el error que alguien escribe un día creyendo que las dos
-     * señales comparten escala, y sin un tipo declarado que lo impida solo lo
-     * detecta quien recuerda la física.
-     *
-     * <p>Las constantes y los umbrales quedan fuera: no tienen magnitud propia,
-     * la toman del otro lado. Solo se miran los sensores y las señales derivadas.
-     */
+    /** Regla 9: impide mezclar señales de distinta magnitud dentro de una expresión de {@code calcular()}. */
     private void regla9MezclaEnExpresion(Programa programa, List<String> errores) {
         Set<String> medibles = medibles(programa);
         for (Calculo c : todosLosCalculos(programa)) {
@@ -875,13 +665,11 @@ public class AnalizadorSemantico {
         }
     }
 
-    // =============================================================
-    //  REGLA 13 — Variable o identificador no declarado
-    // =============================================================
-
+    /** Regla 13: reporta identificadores usados en reglas o {@code calcular()} que no fueron declarados. */
     private void regla13NoDeclarados(Programa programa, List<String> errores) {
         TablaSimbolos simbolos = programa.simbolos;
 
+        // Verifica variables usadas en condiciones de reglas
         for (Regla r : programa.reglas) {
             Set<String> yaVistos = new LinkedHashSet<>();
             for (String var : r.condicion.variables()) {
@@ -892,6 +680,7 @@ public class AnalizadorSemantico {
             }
         }
 
+        // Verifica destinos, variables de expresión y canales CON= en cálculos
         for (Calculo c : todosLosCalculos(programa)) {
             if (!simbolos.declarado(c.destino)) {
                 err(errores, c.linea, "identificador '" + c.destino
@@ -916,26 +705,7 @@ public class AnalizadorSemantico {
         }
     }
 
-    // =============================================================
-    //  REGLA 14 — Incompatibilidad de tipos
-    // =============================================================
-
-    /**
-     * En Timotomata la "magnitud física" es el tipo declarado del canal:
-     * operar entre un canal ELÉCTRICO y uno TÉRMICO es una incompatibilidad de
-     * tipos.
-     *
-     * <p>La comprobación es <b>por lado de cada comparación</b>, no sobre la
-     * condición entera. `voltaje > 220` mezcla cero magnitudes, y
-     * `amp + temp > 10` mezcla dos. Pero `voltaje > max y temp > tempMax`
-     * también junta dos magnitudes en la misma línea, y no hay nada malo en
-     * ello: una conjuncion de dos preguntas sobre sensores distintos es
-     * justamente lo que un sistema de monitoreo hace todo el tiempo.
-     *
-     * <p>Antes de los conectores esto no se confundía porque una condición era
-     * una sola comparación. Con `y` hay que separar "mezclar magnitudes" de
- * "mencionar dos sensores", que es lo que hace esta regla.
-     */
+    /** Regla 14: impide mezclar señales de distinta magnitud dentro de cada lado de una comparación. */
     private void regla14TiposIncompatibles(Programa programa,
                                            List<String> errores) {
         Set<String> medibles = medibles(programa);
@@ -954,7 +724,7 @@ public class AnalizadorSemantico {
         }
     }
 
-    /** Magnitudes distintas que aparecen dentro de una sola expresión. */
+    /** Mapea cada {@link TipoSensor} distinto presente en una {@link Expresion} al primer identificador visto. */
     private Map<TipoSensor, String> magnitudesDe(Expresion e, Set<String> medibles,
                                                  Programa programa) {
         Map<TipoSensor, String> vistas = new LinkedHashMap<>();
@@ -967,30 +737,11 @@ public class AnalizadorSemantico {
         return vistas;
     }
 
-    // =============================================================
-    //  REGLA 15 — Llamadas a calcular() con argumentos incorrectos
-    // =============================================================
-
-    /**
-     * Cantidad o tipo de parámetros que no coinciden con la firma de la
-     * operación.
-     *
-     * <p>Desde que el canal de entrada es un {@code CON=} y no un argumento
-     * posicional, las firmas son:
-     *
-     * <ul>
-     *   <li>{@code SENO/COSENO/CUADRADA} → CON + AMPLITUD + FRECUENCIA. El
-     *       {@code CON=} no se lee —un generador produce su valor a partir del
-     *       reloj— pero declara qué magnitud representa la onda, y sin él no
-     *       hay unidad contra la que verificar la frecuencia.</li>
-     *   <li>{@code PROMEDIO} → CON + VENTANA.</li>
-     *   <li>{@code MAXIMO} → CON + VENTANA.</li>
-     *   <li>{@code SUMA} → 2 o más CON.</li>
-     * </ul>
-     */
+    /** Regla 15: verifica la firma de parámetros requeridos por cada operación de {@code calcular()}. */
     private void regla15LlamadasIncorrectas(Programa programa,
                                             List<String> errores) {
         for (Calculo c : todosLosCalculos(programa)) {
+            // Cuenta la frecuencia de cada parámetro declarado en la llamada
             String op = c.operacion == null ? "" : c.operacion.toLowerCase();
             Map<String, Integer> conteo = new LinkedHashMap<>();
             for (Parametro p : c.parametros) {
@@ -1004,11 +755,8 @@ public class AnalizadorSemantico {
             boolean soloCon = conteo.keySet().stream().allMatch(k -> k.equals("con"));
             String nombre = op.toUpperCase();
 
+            // Verifica la firma exigida para generadores de onda, promedios, máximos y sumas
             if (op.equals("seno") || op.equals("coseno") || op.equals("cuadrada")) {
-                // El CON= de un generador no es una lectura: declara que
-                // magnitud representa la onda. Es lo que permite verificar la
-                // frecuencia contra la banda del transductor y contra la
-                // Nyquist del programa; sin el, la onda se queda sin unidad.
                 if (nAmpl != 1 || nFrec != 1 || nCon > 1
                     || c.parametros.size() != 2 + nCon
                     || (!soloCon && c.parametros.size() != 3)) {
@@ -1040,10 +788,7 @@ public class AnalizadorSemantico {
         }
     }
 
-    // =============================================================
-    //  REGLA 16 — División entre cero constante
-    // =============================================================
-
+    /** Regla 16: detecta división entre cero constante en expresiones de cálculos y reglas. */
     private void regla16DivisionPorCero(Programa programa, List<String> errores) {
         for (Calculo c : todosLosCalculos(programa)) {
             if (c.esExpresion()) {
@@ -1058,6 +803,7 @@ public class AnalizadorSemantico {
         }
     }
 
+    /** Recorre una {@link Expresion} reportando divisiones cuyo denominador constante evalúa a cero. */
     private void buscarDivisionPorCero(Expresion e, int linea,
                                        Map<String, Double> umbrales,
                                        List<String> errores) {
@@ -1078,21 +824,12 @@ public class AnalizadorSemantico {
         }
     }
 
-    // =============================================================
-    //  REGLAS 17 a 19 — Física contra la ficha del tipo declarado
-    // =============================================================
-
-    /**
-     * Verificaciones que solo son posibles porque el tipo del sensor se
-     * declara en el lenguaje. Antes no existía información de unidad, rango ni
-     * banda, así que ninguna de ellas podía escribirse.
-     */
+    /** Reglas 17-19: valida rango de umbrales, frecuencia observable (banda/Nyquist) y ventana mínima contra {@link TipoSensor}. */
     private void reglas17a19Fisica(Programa programa, List<String> errores) {
         Set<String> medibles = medibles(programa);
         double hzPrograma = frecuenciaMuestreo(programa);
 
-        // REGLA 17 — cada umbral se valida contra el tipo que él mismo
-        // declara, no contra el nombre de la variable.
+        // Regla 17: umbral dentro del rango físico de su tipo
         for (Simbolo s : programa.simbolos.todos()) {
             if (s.clase() != Simbolo.Clase.UMBRAL) continue;
             TipoSensor t = s.tipo();
@@ -1105,21 +842,15 @@ public class AnalizadorSemantico {
         }
 
         for (Calculo c : todosLosCalculos(programa)) {
-            // Reglas 18 y 19 verifican la fisica contra el tipo del canal que
-            // alimenta la operacion. Sin canal (un generador) no hay nada que
-            // contrastar.
             TipoSensor t = tipoDeLectura(c, programa);
             if (t == null) continue;
 
             for (Parametro p : c.parametros) {
                 String nombre = p.nombre == null ? "" : p.nombre.toLowerCase();
                 Double valor = numero(p.valor);
-                // Los valores no positivos ya los reporta la regla 10.
                 if (valor == null || valor <= 0) continue;
 
-                // REGLA 18 — la frecuencia debe ser observable. El límite real
-                // es el menor entre la banda del transductor y la mitad de la
-                // frecuencia de muestreo del programa (criterio de Nyquist).
+                // Regla 18: frecuencia observable por el transductor y por Nyquist
                 if (nombre.equals("frecuencia")) {
                     double limiteTransductor = t.bandaMaxima();
                     double limiteNyquist = hzPrograma / 2.0;
@@ -1137,8 +868,7 @@ public class AnalizadorSemantico {
                         + causa + ".");
                 }
 
-                // REGLA 19 — la ventana debe cubrir tiempo suficiente para que
-                // el sensor responda.
+                // Regla 19: ventana igual o superior al mínimo físico del tipo
                 if (nombre.equals("ventana") && valor < t.ventanaMinima()) {
                     double segundos = valor * t.periodoMuestreo();
                     err(errores, c.linea, "ventana (" + entero(valor)
@@ -1152,32 +882,26 @@ public class AnalizadorSemantico {
         }
     }
 
+    /** Formatea una frecuencia en Hz eliminando ceros decimales innecesarios. */
     private static String formatoHz(double hz) {
         if (hz == Math.floor(hz) && !Double.isInfinite(hz)) return String.valueOf((long) hz);
         return String.format("%.3f", hz).replaceAll("0+$", "").replaceAll("\\.$", "");
     }
 
+    /** Formatea una duración en segundos o minutos para mensajes de diagnóstico. */
     private static String formatoSegundos(double s) {
         if (s < 1.0) return String.format("%.2f s", s);
         if (s < 60.0) return String.format("%.1f s", s);
         return String.format("%.1f min", s / 60.0);
     }
 
-    /** Numero sin decimales cuando es entero. */
+    /** Formatea un valor numérico sin decimales si es entero exacto. */
     private static String entero(double v) {
         return (v == Math.floor(v) && !Double.isInfinite(v))
             ? String.valueOf((long) v) : String.valueOf(v);
     }
 
-    // =============================================================
-    //  REGLA 20 — Tipo ausente
-    // =============================================================
-
-    /**
-     * Un canal medible usado en una condición o en `CON=` debe tener tipo
-     * declarado. Antes esto no era un error porque el tipo se deducía del
-     * nombre y, si no se deducía, la verificación se saltaba en silencio.
-     */
+    /** Regla 20: reporta sensores o señales derivadas no sintéticas sin tipo físico asignado. */
     private void regla20TiposAusentes(Programa programa, List<String> errores) {
         Set<String> sinTipo = new LinkedHashSet<>();
         for (Simbolo s : programa.simbolos.todos()) {
@@ -1195,25 +919,7 @@ public class AnalizadorSemantico {
         }
     }
 
-    // =============================================================
-    //  REGLAS 21 a 23 — Flujo de datos
-    // =============================================================
-
-    /**
-     * REGLA 21 — Orden de definición.
-     *
-     * <p>Los cálculos se ejecutan una vez por tick, en el orden en que están
-     * escritos. Por eso una señal derivada todavía no tiene valor en las
-     * líneas anteriores a su {@code calcular}: leerla ahí no da "el valor del
-     * tick anterior", da nada.
-     *
-     * <p>Esto no es una convención de estilo: es una restricción del modelo de
-     * ejecución, y el generador de código la necesita para saber que puede
-     * asignar cada señal una sola vez por tick, en un solo lugar.
-     *
-     * <p>El uso dentro de la propia línea de definición no se reporta: la
-     * autodependencia tiene su propia regla y produce un mensaje más útil.
-     */
+    /** Regla 21: impide usar una señal derivada antes de la línea donde se calcula. */
     private void regla21OrdenDefinicion(Programa programa, List<String> errores) {
         for (Map.Entry<String, Integer> uso : usosDeSenales(programa).entrySet()) {
             Simbolo s = programa.simbolos.buscar(uso.getKey());
@@ -1227,14 +933,7 @@ public class AnalizadorSemantico {
         }
     }
 
-    /**
-     * REGLA 22 — Autodependencia.
-     *
-     * <p>{@code calcular(x, op, x)} leería el valor de {@code x} para escribir
-     * en {@code x}. El resultado sería indefinido o silenciosamente igual al
-     * anterior; en ningún caso es lo que el programador quiso escribir. Lo más
-     * probable es que se haya olvidado el destino.
-     */
+    /** Regla 22: prohíbe que una señal derivada dependa de sí misma en {@code calcular()}. */
     private void regla22Autodependencia(Programa programa, List<String> errores) {
         for (Calculo c : todosLosCalculos(programa)) {
             if (c.origenes().contains(c.destino)) {
@@ -1245,30 +944,12 @@ public class AnalizadorSemantico {
         }
     }
 
-    /**
-     * REGLA 23 — Magnitudes incompatibles con un umbral.
-     *
-     * <p>La regla 14 solo mira los canales y señales medibles, porque comparar
-     * un umbral contra un umbral no tiene sentido físico. Pero un umbral sí
-     * lleva tipo declarado, y comparar un canal contra el umbral de otra
-     * magnitud sí lo tiene:
-     *
-     * <pre>
-     *   si voltaje_prom &gt; temp_max entonces estado = PICO;   // volts contra grados
-     * </pre>
-     *
-     * <p>Salta porque el umbral no entra en la colección de medibles, no porque
-     * la comparación sea válida. Los volts nunca superan los 125 grados del
-     * rango térmico, así que la regla nunca se dispara y el estado se queda
-     * siempre en su valor por defecto: un fallo silencioso.
-     */
+    /** Regla 23: impide comparar un canal contra un umbral declarado de otra magnitud física. */
     private void regla23UmbralDeOtraMagnitud(Programa programa,
                                              List<String> errores) {
         for (Regla r : programa.reglas) {
-            // Por comparación, no sobre la condición entera: si no, un
-            // `voltaje > vmax y temperatura > tmax` cruzaría 'voltaje' con
-            // 'tmax' aunque estén en preguntas distintas.
             for (Comparacion c : comparaciones(r.condicion)) {
+                // Clasifica variables de ambos lados en umbrales y canales por magnitud
                 Map<TipoSensor, String> umbrales = new LinkedHashMap<>();
                 Map<TipoSensor, String> canales = new LinkedHashMap<>();
 
@@ -1279,8 +960,7 @@ public class AnalizadorSemantico {
                     agregarPorClase(programa, var, umbrales, canales);
                 }
 
-                // Solo se reporta el cruce umbral/canal. Los clashes entre dos
-                // canales los cubre la regla 14, y repetirlos sería ruido.
+                // Contrasta cada canal contra los umbrales buscando magnitudes incompatibles
                 boolean reportado = false;
                 for (Map.Entry<TipoSensor, String> ca : canales.entrySet()) {
                     for (Map.Entry<TipoSensor, String> u : umbrales.entrySet()) {
@@ -1298,7 +978,7 @@ public class AnalizadorSemantico {
         }
     }
 
-    /** Clasifica un nombre como umbral o como canal, si tiene tipo declarado. */
+    /** Clasifica un identificador de {@link TablaSimbolos} en el mapa de umbrales o de canales por {@link TipoSensor}. */
     private void agregarPorClase(Programa programa, String var,
                                   Map<TipoSensor, String> umbrales,
                                   Map<TipoSensor, String> canales) {
@@ -1309,22 +989,18 @@ public class AnalizadorSemantico {
         else canales.putIfAbsent(m, var);
     }
 
-    /**
-     * Primer uso de cada nombre, con su línea.
-     *
-     * <p>Cubre las tres vías por las que un nombre puede leerse: la condición
-     * de una regla, la expresión de un {@code calcular} y sus parámetros
-     * {@code CON=}. Guarda la línea mínima, que es la que decide si el uso
-     * antecede a la definición.
-     */
+    /** Calcula la primera línea de uso de cada identificador en reglas, cálculos y bloques. */
     private Map<String, Integer> usosDeSenales(Programa programa) {
         Map<String, Integer> usos = new LinkedHashMap<>();
 
+        // Registra usos en condiciones de reglas
         for (Regla r : programa.reglas) {
             for (String v : r.condicion.variables()) {
                 usos.merge(v, r.linea, Math::min);
             }
         }
+
+        // Registra usos de canales y variables en cálculos
         for (Calculo c : todosLosCalculos(programa)) {
             for (String canal : c.canales()) {
                 usos.merge(canal, c.linea, Math::min);
@@ -1340,6 +1016,8 @@ public class AnalizadorSemantico {
                 }
             }
         }
+
+        // Registra usos en bloques condicionales y asignaciones a actuadores
         for (Sentencia s : programa.sentencias) {
             if (s instanceof SiBloque || s instanceof AsignacionActuador) {
                 recolectarUsosSentencia(s, usos);
@@ -1348,6 +1026,7 @@ public class AnalizadorSemantico {
         return usos;
     }
 
+    /** Registra recursivamente la primera línea de uso de cada variable en una {@link Sentencia}. */
     private void recolectarUsosSentencia(Sentencia s, Map<String, Integer> usos) {
         if (s == null) return;
         if (s instanceof AsignacionActuador a) {
@@ -1373,14 +1052,7 @@ public class AnalizadorSemantico {
         }
     }
 
-/**
-     * Señala un conjunto de magnitudes incompatibles dentro de una sola
-     * operación, y devuelve si lo hubo.
-     *
-     * <p>Habla de "señales" y no de "sensores" porque las dos familias cuentan:
-     * una expresión puede mezclar un transductor con una señal derivada, y el
-     * error es el mismo —sumar volts y grados no produce volts.
-     */
+    /** Reporta un error si el mapa contiene más de un {@link TipoSensor} incompatible en el mismo contexto. */
     private boolean reportarMagnitudes(List<String> errores, int linea,
                                        String contexto,
                                        Map<TipoSensor, String> vistas) {
@@ -1394,10 +1066,7 @@ public class AnalizadorSemantico {
         return true;
     }
 
-    // =============================================================
-    //  EXPRESIONES: evaluación e intervalos
-    // =============================================================
-
+    /** Evalúa una {@link Expresion} constante sustituyendo umbrales conocidos, o devuelve {@code null}. */
     private Double evaluar(Expresion e, Map<String, Double> umbrales) {
         if (e == null) return null;
         if (e instanceof Numero n) return n.valor;
@@ -1426,21 +1095,17 @@ public class AnalizadorSemantico {
         return null;
     }
 
-    /**
-     * Traduce una comparación contra una constante al conjunto de valores que
-     * la cumplen.
-     *
-     * <p>Delegado en {@link Intervalos}; queda aquí porque las reglas lo usan
-     * con demasiada frecuencia como para calificar el nombre cada vez.
-     */
+    /** Delega en {@link Intervalos#deOperador} para construir los intervalos de una comparación. */
     private List<Intervalo> intervalo(String op, double c) {
         return Intervalos.deOperador(op, c);
     }
 
+    /** Delega en {@link Intervalos#solapan} para comprobar si dos listas de intervalos se intersecan. */
     private boolean solapan(List<Intervalo> a, List<Intervalo> b) {
         return Intervalos.solapan(a, b);
     }
 
+    /** Convierte un lexema numérico a {@code Double}, o devuelve {@code null} si no es válido. */
     private static Double numero(String lexema) {
         if (lexema == null) return null;
         try {

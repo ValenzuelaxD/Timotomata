@@ -1,23 +1,18 @@
 package timotomata.parser.ast;
 
 /**
- * Condicional estructurado con bloques:
- * <pre>
- *   si CONDICION entonces { ... }
- *   [sino si CONDICION2 entonces { ... }]
- *   [sino { ... }]
- * </pre>
- *
- * <p>{@link #sino} es {@code null} si no hay rama alternativa, un {@link Bloque}
- * si es {@code sino { ... }}, o un {@link SiBloque}/{@link Regla} si es
- * {@code sino si ...}.
+ * Condicional estructurado del AST ({@code si CONDICION entonces { ... } [sino ...]}).
+ * Producido por {@link timotomata.parser.Parser} y consumido por {@code AnalizadorSemantico} y {@code GeneradorCuadruplos}.
+ * {@link #sino} es {@code null}, un {@link Bloque}, o un {@link SiBloque}/{@link Regla} para {@code sino si}.
  */
 public class SiBloque implements Sentencia {
+    // Condición, bloque entonces, rama sino opcional y línea fuente.
     public final Condicion condicion;
     public final Bloque entonces;
     public Sentencia sino;
     public final int linea;
 
+    /** Crea un condicional estructurado con su {@link Condicion}, {@link Bloque} verdadero, rama {@code sino} y línea. */
     public SiBloque(Condicion condicion, Bloque entonces, Sentencia sino, int linea) {
         this.condicion = condicion;
         this.entonces = entonces;
@@ -25,6 +20,7 @@ public class SiBloque implements Sentencia {
         this.linea = linea;
     }
 
+    /** Devuelve la línea fuente donde inicia el condicional {@code si}. */
     @Override
     public int linea() {
         return linea;

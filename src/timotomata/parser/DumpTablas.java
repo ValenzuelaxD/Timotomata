@@ -7,32 +7,24 @@ import java.util.List;
 import timotomata.lexer.TipoToken;
 
 /**
- * Vuelca las tablas de {@link Gramatica} como markdown.
- *
- * <p>Herramienta de mantenimiento: las tablas FIRST/FOLLOW, la de parsing LL(1)
- * y la de producciones de {@code docs/analisis_lexico_sintactico.md} se copian
- * de acá para que no puedan quedar desalineadas de la gramática real.
- *
- * <pre>
- *   java timotomata.parser.DumpTablas            &gt; tablas.md
- *   java timotomata.parser.DumpTablas tablas.md   (escribe UTF-8 directo)
- * </pre>
+ * Utilidad de mantenimiento que exporta a Markdown las producciones, conjuntos
+ * FIRST/FOLLOW y tabla LL(1) definidos en {@link Gramatica}.
  */
 public class DumpTablas {
 
+    // Acumulador de líneas Markdown generadas para el volcado.
     private static final List<String> LINEAS = new ArrayList<>();
 
+    /** Agrega una línea al búfer de salida Markdown. */
     private static void linea(String s) {
         LINEAS.add(s);
     }
 
+    /** Genera el volcado de {@link Gramatica} y lo imprime o escribe en el archivo indicado. */
     public static void main(String[] args) throws Exception {
         volumetricas();
         String salida = String.join("\n", LINEAS) + "\n";
 
-        // Sin argumentos se escribe en stdout. Con un argumento se escribe el
-        // archivo en UTF-8: por consola el epsilon se pierde al redirigir, y
-        // el documento tiene que llevar el simbolo correcto.
         if (args.length == 0) {
             System.out.print(salida);
         } else {
@@ -41,7 +33,9 @@ public class DumpTablas {
         }
     }
 
+    /** Formatea en Markdown las producciones, FIRST/FOLLOW, tabla LL(1) y conflictos de {@link Gramatica}. */
     private static void volumetricas() {
+        // Sección de producciones
         linea("### PRODUCCIONES");
         for (int p = 0; p < Gramatica.NUM_PROD; p++) {
             StringBuilder sb = new StringBuilder();
@@ -49,8 +43,6 @@ public class DumpTablas {
               .append(Gramatica.NOMBRES_NT[Gramatica.idNoTerminal(Gramatica.PRODUCCIONES[p][0])]);
             boolean primera = true;
             for (int i = 1; i < Gramatica.PRODUCCIONES[p].length; i++) {
-                // Separador simple: cada fila del markdown es una produccion,
-                // y una barra dentro del codigo rompe la tabla.
                 sb.append(primera ? " → " : " ")
                   .append(nombre(Gramatica.PRODUCCIONES[p][i]));
                 primera = false;
@@ -59,6 +51,7 @@ public class DumpTablas {
             linea(sb + "` |");
         }
 
+        // Sección de conjuntos FIRST y FOLLOW
         linea("### FIRSTFOLLOW");
         for (int nt = 0; nt < Gramatica.NUM_NT; nt++) {
             linea(String.format("| `%s` | %s | %s | %s |",
@@ -68,6 +61,7 @@ public class DumpTablas {
                 lista(Gramatica.FOLLOW[nt])));
         }
 
+        // Sección de tabla predictiva LL(1) y conflictos
         linea("### LL1");
         for (int nt = 0; nt < Gramatica.NUM_NT; nt++) {
             StringBuilder sb = new StringBuilder();
@@ -84,12 +78,14 @@ public class DumpTablas {
         linea(String.valueOf(Gramatica.conflictos()));
     }
 
+    /** Devuelve el nombre legible de un símbolo terminal ({@link TipoToken}) o no terminal de {@link Gramatica}. */
     private static String nombre(int sym) {
         return Gramatica.esTerminal(sym)
             ? TipoToken.values()[sym].name()
             : Gramatica.NOMBRES_NT[Gramatica.idNoTerminal(sym)];
     }
 
+    /** Convierte un conjunto de terminales ({@link BitSet}) en una lista separada por comas. */
     private static String lista(BitSet bs) {
         if (bs.isEmpty()) return "—";
         List<String> l = new ArrayList<>();

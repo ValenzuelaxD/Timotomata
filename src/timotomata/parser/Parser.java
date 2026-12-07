@@ -7,40 +7,40 @@ import timotomata.parser.ast.*;
 import timotomata.semantic.TipoSensor;
 
 
+/**
+ * Analizador sintáctico predictivo LL(1) con recuperación de errores en modo pánico.
+ * Consume los {@link Token} producidos por {@link timotomata.lexer.Lexer} usando
+ * {@link Gramatica} para construir el AST ({@link Programa}) y el árbol de derivación ({@link NodoDerivacion}).
+ */
 public class Parser {
+    // Flujo de tokens de entrada y posición actual del cursor.
     private List<Token> tokens;
     private int actual = 0;
 
-    // Último token consumido exitosamente (para contexto en errores)
+    // Estado interno del análisis: último token, programa AST y valor semántico.
     private Token ultimoConsumido = null;
-
-    // AST que se construye durante el parseo
     private Programa programa;
-
-    // Para pasar valores semánticos entre métodos
     private Object ultimoValorSemantico;
 
-    // Árbol de derivación raíz (resultado final)
+    // Salidas públicas del análisis: árbol de derivación y lista de errores.
     public NodoDerivacion arbolDerivacion;
-
-    // Errores sintácticos recolectados durante el parseo (panic-mode recovery)
     public List<String> erroresSintacticos = new ArrayList<>();
 
+    /** Devuelve la lista de errores sintácticos registrados durante el análisis. */
     public List<String> getErroresSintacticos() { return erroresSintacticos; }
 
+    /** Inicializa el parser con la lista de {@link Token} producida por {@link timotomata.lexer.Lexer}. */
     public Parser(List<Token> tokens) {
         this.tokens = tokens;
     }
 
-    
-    //  PUNTO DE ENTRADA
-    
+    /** Ejecuta el análisis sintáctico LL(1), construye {@link #arbolDerivacion} y devuelve el {@link Programa}. */
     public Programa parsear() {
         programa = new Programa();
         erroresSintacticos.clear();
         NodoDerivacion raiz = new NodoDerivacion("PROGRAMA");
         try {
-            programa(raiz);  // PROGRAMA → SENTENCIA PROGRAMA | ε
+            programa(raiz);
         } catch (RuntimeException e) {
             erroresSintacticos.add(e.getMessage());
         }
@@ -48,32 +48,19 @@ public class Parser {
         return programa;
     }
 
-    
-    //  AUXILIAR: crear nodo terminal para un token consumido
-    
+    /** Crea un nodo hoja de {@link NodoDerivacion} a partir de un {@link Token} consumido. */
     private NodoDerivacion t(Token token) {
         return new NodoDerivacion(token.tipo.name() + "(" + token.lexema + ")");
     }
 
-    
-    //  NO TERMINAL: PROGRAMA
-    //  PROGRAMA → SENTENCIA PROGRAMA | ε
-    
-    /**
-     * PROGRAMA → SENTENCIA PROGRAMA | ε
-     *
-     * Con recuperación de errores: si una sentencia falla,
-     * se registra el error, se sincroniza (avanzando hasta ; o EOF)
-     * y se continúa con la siguiente sentencia.
-     */
+    /** Parsea el no terminal {@code PROGRAMA} de {@link Gramatica} con recuperación en modo pánico. */
     private void programa(NodoDerivacion nodo) {
         while (actual < tokens.size()) {
             int prod = Gramatica.obtenerProduccion(Gramatica.PROGRAMA, ver().tipo);
             if (prod == Gramatica.P_PROGRAMA_EPS) {
-                return; // ε — fin normal del programa
+                return;
             }
             if (prod == -1) {
-                // Token que no pertenece a PROGRAMA — error de sincronización
                 erroresSintacticos.add("Error sintactico en linea " + ver().linea
                     + ": Token inesperado" + contexto());
                 avanzar();
@@ -81,7 +68,7 @@ public class Parser {
                 continue;
             }
 
-            // P_PROGRAMA_REC: PROGRAMA → SENTENCIA PROGRAMA (iterativo para evitar desborde de pila)
+            // Parsea la siguiente sentencia y recupera en modo pánico si falla
             NodoDerivacion nSent = new NodoDerivacion("SENTENCIA");
             try {
                 sentencia(nSent);
@@ -93,13 +80,12 @@ public class Parser {
         }
     }
 
-    // Modo panico
-     
+    /** Recupera de un error en modo pánico avanzando hasta {@code ;} o el inicio de otra sentencia. */
     private void sincronizar() {
         while (actual < tokens.size()) {
             TipoToken t = tokens.get(actual).tipo;
             if (t == TipoToken.PUNTO_COMA) {
-                avanzar(); // consumir el ;
+                avanzar();
                 return;
             }
             if (t == TipoToken.SENSOR || t == TipoToken.UMBRAL
@@ -107,20 +93,13 @@ public class Parser {
                 || t == TipoToken.ESTADO || t == TipoToken.MUESTREO
                 || t == TipoToken.DEFECTO || t == TipoToken.ACTUADOR
                 || t == TipoToken.LLAVE_DER || t == TipoToken.EOF) {
-                return; // no consumir — es el inicio de la siguiente sentencia
+                return;
             }
             avanzar();
         }
     }
 
-    
-    //  NO TERMINAL: SENTENCIA
-    //  SENTENCIA → SENSOR ID : TIPO_MAGNITUD PUNTO_COMA
-    //       | UMBRAL ID = VALOR_UMBRAL PUNTO_COMA
-    //            | SI CONDICION ENTONCES ESTADO = ESTADO_SISTEMA PUNTO_COMA
-    //            | CALCULAR ( CALCULAR_CUERPO ) PUNTO_COMA
-    //            | ESTADO = ESTADO_SISTEMA PUNTO_COMA
-    
+    /** Parsea una {@code SENTENCIA} de nivel raíz según {@link Gramatica} y actualiza {@link Programa}. */
     private void sentencia(NodoDerivacion nodo) {
         int prod = Gramatica.obtenerProduccion(Gramatica.SENTENCIA, ver().tipo);
         if (prod == -1) {
@@ -128,6 +107,7 @@ public class Parser {
         }
 
         switch (prod) {
+            // Declaraciones de sensor y umbral con tipo físico
             case Gramatica.P_SENT_SENSOR: {
                 Token t1 = consumir(TipoToken.SENSOR, "Se esperaba SENSOR");
                 Token t2 = consumir(TipoToken.ID, "Se esperaba el nombre del sensor");
@@ -168,6 +148,7 @@ public class Parser {
                     (double) ultimoValorSemantico, t1.linea);
                 break;
             }
+            // Sentencias ejecutables de control y cálculo
             case Gramatica.P_SENT_SI: {
                 Token t1 = consumir(TipoToken.SI, "Se esperaba SI");
                 nodo.agregarHijo(t(t1));
@@ -190,6 +171,7 @@ public class Parser {
                 programa.sentencias.add(calculo);
                 break;
             }
+            // Configuración global de estado inicial, por defecto y muestreo
             case Gramatica.P_SENT_ESTADO: {
                 Token t1 = consumir(TipoToken.ESTADO, "Se esperaba ESTADO");
                 Token t2 = consumir(TipoToken.ASIGNACION, "Se esperaba =");
@@ -232,6 +214,7 @@ public class Parser {
                 programa.lineaMuestreo = t1.linea;
                 break;
             }
+            // Declaración y asignación de actuadores
             case Gramatica.P_SENT_ACTUADOR: {
                 Token t1 = consumir(TipoToken.ACTUADOR, "Se esperaba ACTUADOR");
                 Token t2 = consumir(TipoToken.ID, "Se esperaba el nombre del actuador");
@@ -251,6 +234,7 @@ public class Parser {
         }
     }
 
+    /** Parsea una sentencia {@code calcular(...)} y registra usos y orígenes en {@link Programa#simbolos}. */
     private Calculo parsearCalculo(NodoDerivacion nodo) {
         Token t1 = consumir(TipoToken.CALCULAR, "Se esperaba CALCULAR");
         Token t2 = consumir(TipoToken.PAREN_IZQ, "Se esperaba (");
@@ -269,6 +253,7 @@ public class Parser {
         nodo.agregarHijo(t(t6));
         nodo.agregarHijo(t(t7));
 
+        // Registra canales leídos y relación de cálculo en la tabla de símbolos
         for (String canal : calculo.canales()) {
             programa.simbolos.registrarUso(canal, t1.linea);
         }
@@ -277,6 +262,7 @@ public class Parser {
         return calculo;
     }
 
+    /** Parsea una asignación a actuador ({@code id = expr;}) y construye {@link AsignacionActuador}. */
     private AsignacionActuador parsearAsignacionActuador(NodoDerivacion nodo) {
         Token t1 = consumir(TipoToken.ID, "Se esperaba el nombre del actuador");
         Token t2 = consumir(TipoToken.ASIGNACION, "Se esperaba =");
@@ -292,6 +278,7 @@ public class Parser {
         return new AsignacionActuador(t1.lexema, expr, t1.linea);
     }
 
+    /** Parsea {@code CUERPO_SI} devolviendo un {@link SiBloque} o una {@link Regla} corta. */
     private Sentencia cuerpoSi(NodoDerivacion padre, Condicion cond, int linea) {
         NodoDerivacion nodo = new NodoDerivacion("CUERPO_SI");
         padre.agregarHijo(nodo);
@@ -302,6 +289,7 @@ public class Parser {
             Sentencia sino = ramaSinoBloque(nodo);
             return new SiBloque(cond, entonces, sino, linea);
         }
+        // Forma corta de regla de asignación de estado con rama sino opcional
         if (prod == Gramatica.P_CUERPO_SI_CORTO) {
             Token t4 = consumir(TipoToken.ESTADO, "Se esperaba ESTADO");
             Token t5 = consumir(TipoToken.ASIGNACION, "Se esperaba =");
@@ -332,6 +320,7 @@ public class Parser {
         throw error("Se esperaba '{' o 'estado' despues de ENTONCES" + contexto());
     }
 
+    /** Parsea un {@link Bloque} delimitado por llaves ({@code { ... }}). */
     private Bloque bloque(NodoDerivacion padre) {
         NodoDerivacion nodo = new NodoDerivacion("BLOQUE");
         padre.agregarHijo(nodo);
@@ -344,11 +333,13 @@ public class Parser {
         return blq;
     }
 
+    /** Parsea {@code LISTA_BLOQUE} agregando sentencias al {@link Bloque} con recuperación de errores. */
     private void listaBloque(NodoDerivacion padre, Bloque blq) {
         NodoDerivacion nodo = new NodoDerivacion("LISTA_BLOQUE");
         nodo.sintetico = true;
         padre.agregarHijo(nodo);
 
+        // Consume sentencias del bloque hasta '}' o EOF con recuperación en modo pánico
         while (actual < tokens.size() && ver().tipo != TipoToken.EOF) {
             int prod = Gramatica.obtenerProduccion(Gramatica.LISTA_BLOQUE, ver().tipo);
             if (prod == Gramatica.P_LISTA_BLQ_EPS) {
@@ -372,6 +363,7 @@ public class Parser {
         }
     }
 
+    /** Parsea una {@code SENT_BLOQUE} válida dentro de un {@link Bloque}. */
     private Sentencia sentBloque(NodoDerivacion nodo) {
         int prod = Gramatica.obtenerProduccion(Gramatica.SENT_BLOQUE, ver().tipo);
         return switch (prod) {
@@ -403,6 +395,7 @@ public class Parser {
         };
     }
 
+    /** Parsea una rama opcional {@code sino} tras un bloque {@code si}. */
     private Sentencia ramaSinoBloque(NodoDerivacion padre) {
         NodoDerivacion nodo = new NodoDerivacion("RAMA_SINO_BLOQUE");
         nodo.sintetico = true;
@@ -417,6 +410,7 @@ public class Parser {
         return continuaSino(nodo);
     }
 
+    /** Parsea la continuación tras {@code sino}: un {@code si} encadenado o un {@link Bloque}. */
     private Sentencia continuaSino(NodoDerivacion padre) {
         NodoDerivacion nodo = new NodoDerivacion("CONTINUA_SINO");
         padre.agregarHijo(nodo);
@@ -438,11 +432,7 @@ public class Parser {
         throw error("Se esperaba 'si' o '{' despues de SINO" + contexto());
     }
 
-    
-    //  NO TERMINAL: VALOR_UMBRAL
-    //  VALOR_UMBRAL → MENOS NUMERO | NUMERO
-    //  Devuelve NodoDerivacion, deja el valor double en ultimoValorSemantico
-    
+    /** Parsea {@code VALOR_UMBRAL} (número positivo o negativo) y guarda su valor en {@link #ultimoValorSemantico}. */
     private NodoDerivacion valorUmbral() {
         NodoDerivacion nodo = new NodoDerivacion("VALOR_UMBRAL");
         int prod = Gramatica.obtenerProduccion(Gramatica.VALOR_UMBRAL, ver().tipo);
@@ -469,18 +459,7 @@ public class Parser {
         return nodo;
     }
 
-    
-    //  NO TERMINAL: CONDICION
-    //  CONDICION → NEGACION COMPARACION CONDICION_SIG
-    //
-    //  La condición se arma como una cadena: COMPARACION y, si aparece un
-    //  conector, otra comparación más. `Y` y `O` comparten precedencia y se
-    //  asocian a la izquierda, así que `a y b o c` es `(a y b) o c`.
-    //
-    //  Devuelve un Condicion, no un Expresion: un booleano no es un número y
-    //  mezclarlos obligaría a cada análisis a preguntar primero de qué tipo
-    //  está tratando.
-
+    /** Parsea {@code CONDICION} con {@code Y}/{@code O} asociativos a la izquierda y {@code NO} local. */
     private NodoDerivacion condicion() {
         NodoDerivacion nodo = new NodoDerivacion("CONDICION");
         if (Gramatica.obtenerProduccion(Gramatica.CONDICION, ver().tipo) == -1) {
@@ -493,14 +472,7 @@ public class Parser {
         return nodo;
     }
 
-
-    //  NO TERMINAL: NEGACION
-    //  NEGACION → NO NEGACION | ε
-    //
-    //  NO se aplica solo a la comparación que viene justo después, nunca al
-    //  resultado de una conjunción. `no a > 1 y b < 2` se lee
-    //  `no(a > 1) y b < 2`, que es lo que se quiso escribir.
-
+    /** Parsea prefijos {@code no} recursivos construyendo {@link Negado} o delegando a {@link #comparacion}. */
     private Condicion negacion(NodoDerivacion padre) {
         if (ver().tipo != TipoToken.NO) return comparacion(padre);
 
@@ -516,10 +488,7 @@ public class Parser {
         return n;
     }
 
-
-    //  NO TERMINAL: COMPARACION
-    //  COMPARACION → EXPRESION OP_REL EXPRESION
-
+    /** Parsea una {@link Comparacion} relacional entre dos expresiones y registra usos de variables. */
     private Condicion comparacion(NodoDerivacion padre) {
         NodoDerivacion nodo = new NodoDerivacion("COMPARACION");
         if (Gramatica.obtenerProduccion(Gramatica.COMPARACION, ver().tipo) == -1) {
@@ -528,6 +497,7 @@ public class Parser {
 
         int linea = ver().linea;
 
+        // Parsea operando izquierdo, operador relacional y operando derecho
         NodoDerivacion nExprIzq = expresion();
         Expresion izq = (Expresion) ultimoValorSemantico;
         nodo.agregarHijo(nExprIzq);
@@ -548,22 +518,13 @@ public class Parser {
         return c;
     }
 
-
-    //  NO TERMINAL: CONDICION_SIG
-    //  CONDICION_SIG → CONECTOR NEGACION COMPARACION CONDICION_SIG | ε
-    //
-    //  `Y` y `O` tienen la misma precedencia y se asocian a la izquierda, así
-    //  que `a y b o c` queda `(a y b) o c` (manteniendo la gramática LL(1) sin
-    //  conflicto con paréntesis aritméticos en FACTOR).
-
+    /** Parsea {@code CONDICION_SIG} encadenando condiciones mediante {@link Conector}. */
     private NodoDerivacion condicionSig(NodoDerivacion padre, Condicion acumulado) {
         NodoDerivacion nodo = new NodoDerivacion("CONDICION_SIG");
         nodo.sintetico = true;
         padre.agregarHijo(nodo);
 
-        // La tabla distingue "seguir por un conector" de "terminar" comparando con
-// la producción concreta, no con -1: la alternativa ε de CONDICION_SIG tiene
-// entradas legítimas para todo token de FOLLOW, y ENTONCES está en él.
+        // Compara contra P_COND_SIG_CON porque la rama ε ocupa FOLLOW(CONDICION_SIG)
         int prod = Gramatica.obtenerProduccion(Gramatica.CONDICION_SIG, ver().tipo);
         if (prod != Gramatica.P_COND_SIG_CON) {
             ultimoValorSemantico = acumulado;
@@ -580,10 +541,7 @@ public class Parser {
         return nodo;
     }
 
-
-    //  NO TERMINAL: CONECTOR
-    //  CONECTOR → Y | O
-
+    /** Parsea el operador lógico {@code y} u {@code o} devolviendo {@link Conector.Tipo}. */
     private Conector.Tipo conector(NodoDerivacion padre) {
         NodoDerivacion nodo = new NodoDerivacion("CONECTOR");
         int prod = Gramatica.obtenerProduccion(Gramatica.CONECTOR, ver().tipo);
@@ -599,7 +557,7 @@ public class Parser {
                 t = consumir(TipoToken.O, null);
                 tipo = Conector.Tipo.O;
             }
-            default -> throw error("Error interno en CONECTOR"); // interno
+            default -> throw error("Error interno en CONECTOR");
         }
         nodo.agregarHijo(t(t));
         padre.agregarHijo(nodo);
@@ -622,10 +580,7 @@ public class Parser {
         }
     }
 
-    
-    //  NO TERMINAL: OP_REL
-    //  OP_REL → MAYOR | MENOR | IGUAL_IGUAL | ...
-    
+    /** Parsea {@code OP_REL} según {@link Gramatica} y guarda el operador en {@link #ultimoValorSemantico}. */
     private NodoDerivacion operadorRelacional() {
         NodoDerivacion nodo = new NodoDerivacion("OP_REL");
         int prod = Gramatica.obtenerProduccion(Gramatica.OP_REL, ver().tipo);
@@ -661,17 +616,14 @@ public class Parser {
                 opStr = "!=";
                 break;
             default:
-                throw error("Error interno en OP_REL"); // no contexto porque es interno
+                throw error("Error interno en OP_REL");
         }
         nodo.agregarHijo(t(op));
         ultimoValorSemantico = opStr;
         return nodo;
     }
 
-    
-    //  NO TERMINAL: EXPRESION
-    //  EXPRESION → TERMINO EXPRESION_SIG
-    
+    /** Parsea {@code EXPRESION} delegando en {@link #termino} y {@link #expresionSig}. */
     private NodoDerivacion expresion() {
         NodoDerivacion nodo = new NodoDerivacion("EXPRESION");
         NodoDerivacion nTerm = termino();
@@ -683,9 +635,7 @@ public class Parser {
         return nodo;
     }
 
-    
-    //  EXPRESION_SIG → MAS TERMINO EXPRESION_SIG | MENOS TERMINO EXPRESION_SIG | ε
-    
+    /** Parsea {@code EXPRESION_SIG} acumulando sumas y restas en nodos {@link Binaria}. */
     private NodoDerivacion expresionSig(Expresion izquierda) {
         NodoDerivacion nodo = new NodoDerivacion("EXPRESION_SIG");
         nodo.sintetico = true;
@@ -717,17 +667,13 @@ public class Parser {
                 break;
             }
             default:
-                // ε: ya tenemos el valor en izquierda
                 ultimoValorSemantico = izquierda;
                 break;
         }
         return nodo;
     }
 
-    
-    //  NO TERMINAL: TERMINO
-    //  TERMINO → FACTOR TERMINO_SIG
-    
+    /** Parsea {@code TERMINO} delegando en {@link #factor} y {@link #terminoSig}. */
     private NodoDerivacion termino() {
         NodoDerivacion nodo = new NodoDerivacion("TERMINO");
         NodoDerivacion nFact = factor();
@@ -739,9 +685,7 @@ public class Parser {
         return nodo;
     }
 
-    
-    //  TERMINO_SIG → POR FACTOR TERMINO_SIG | DIV FACTOR TERMINO_SIG | ε
-    
+    /** Parsea {@code TERMINO_SIG} acumulando multiplicaciones y divisiones en nodos {@link Binaria}. */
     private NodoDerivacion terminoSig(Expresion izquierda) {
         NodoDerivacion nodo = new NodoDerivacion("TERMINO_SIG");
         nodo.sintetico = true;
@@ -779,11 +723,7 @@ public class Parser {
         return nodo;
     }
 
-    
-    //  NO TERMINAL: FACTOR
-    //  FACTOR → NUMERO | ID | ABS(...) | MENOS FACTOR | ( ... )
-    //           | ESTADO | ESTADO_SISTEMA
-
+    /** Parsea {@code FACTOR} construyendo el nodo {@link Expresion} correspondiente en {@link #ultimoValorSemantico}. */
     private NodoDerivacion factor() {
         NodoDerivacion nodo = new NodoDerivacion("FACTOR");
         int prod = Gramatica.obtenerProduccion(Gramatica.FACTOR, ver().tipo);
@@ -793,6 +733,7 @@ public class Parser {
         }
 
         switch (prod) {
+            // Literales numéricos e identificadores
             case Gramatica.P_FACT_NUM: {
                 Token t = consumir(TipoToken.NUMERO, null);
                 nodo.agregarHijo(t(t));
@@ -807,6 +748,7 @@ public class Parser {
                 ((Variable) ultimoValorSemantico).linea = t.linea;
                 break;
             }
+            // Expresiones compuestas: abs(), negación unaria y paréntesis
             case Gramatica.P_FACT_ABS: {
                 Token t1 = consumir(TipoToken.ABS, null);
                 Token t2 = consumir(TipoToken.PAREN_IZQ, null);
@@ -839,11 +781,10 @@ public class Parser {
                 nodo.agregarHijo(nExpr);
                 Token tDer = consumir(TipoToken.PAREN_DER, "Se esperaba )");
                 nodo.agregarHijo(t(tDer));
-                // El agrupamiento no produce un nodo propio: la expresión
-                // interior ya expresa exactamente lo mismo.
                 ultimoValorSemantico = expr;
                 break;
             }
+            // Estado actual y literales de estado del sistema
             case Gramatica.P_FACT_ESTADO: {
                 Token t = consumir(TipoToken.ESTADO, null);
                 nodo.agregarHijo(t(t));
@@ -861,24 +802,12 @@ public class Parser {
                 break;
             }
             default:
-                throw error("Error interno en FACTOR"); // no contexto porque es interno
+                throw error("Error interno en FACTOR");
         }
         return nodo;
     }
 
-//  NO TERMINAL: CALCULAR_CUERPO
-    //  CALCULAR_CUERPO → TIPO_OP COMA ID
-    //                  | EXPRESION COMA ID
-    //
-    //  Dos caminos: una operación nombrada de las seis, o una expresión
-    //  arbitraria. Se distinguen por el primer token: las operaciones empiezan
-    //  por su palabra reservada y las expresiones por ABS, ID, NUMERO, MENOS o
-    //  PAREN_IZQ. Los conjuntos son disjuntos, así que la decisión es LL(1).
-    //
-    //  El canal de entrada no aparece aquí: es el parámetro CON= de la
-    //  operación, o las variables de la expresión. Por eso el destino es
-    //  siempre obligatorio.
-
+    /** Parsea {@code CALCULAR_CUERPO} (operación o expresión y señal destino) y declara la señal en {@link Programa#simbolos}. */
     private void calcularCuerpo(NodoDerivacion nodo, Calculo calculo) {
         int prod = Gramatica.obtenerProduccion(Gramatica.CALCULAR_CUERPO, ver().tipo);
 
@@ -901,6 +830,7 @@ public class Parser {
                     + " PROMEDIO, MAXIMO, SUMA) o una expresion" + contexto());
         }
 
+        // Consume el destino y declara la señal derivada (tipo físico resuelto en semántica)
         Token coma = consumir(TipoToken.COMA, "Se esperaba , antes del destino");
         Token destino = consumir(TipoToken.ID,
             "Se esperaba el nombre de la señal de destino");
@@ -908,18 +838,10 @@ public class Parser {
         nodo.agregarHijo(t(destino));
         calculo.destino = destino.lexema;
 
-        // El destino ES la declaración de la señal. El tipo se resuelve en la
-        // fase semántica, cuando ya se conoce la firma de la operación y el
-        // tipo del canal de entrada.
         programa.simbolos.declararSenal(destino.lexema, null, calculo.linea);
     }
 
-
-    //  NO TERMINAL: TIPO_OP
-    //  TIPO_OP → SENO PAREN_IZQ LISTA_PARAMS PAREN_DER | …
-    //
-    //  Solo operaciones nombradas. Las expresiones van por CALCULAR_CUERPO.
-
+    /** Parsea {@code TIPO_OP} y su lista de parámetros llenando el {@link Calculo}. */
     private void tipoOp(NodoDerivacion nodo, Calculo calculo) {
         int prod = Gramatica.obtenerProduccion(Gramatica.TIPO_OP, ver().tipo);
 
@@ -928,6 +850,7 @@ public class Parser {
                 + " MAXIMO o SUMA" + contexto());
         }
 
+        // Consume la palabra reservada de la operación de señal
         Token t;
         String opStr;
         switch (prod) {
@@ -944,12 +867,12 @@ public class Parser {
             case Gramatica.P_TIPO_SUMA:
                 t = consumir(TipoToken.SUMA, null); opStr = "suma"; break;
             default:
-                throw error("Error interno en TIPO_OP"); // no contexto porque es interno
+                throw error("Error interno en TIPO_OP");
         }
         nodo.agregarHijo(t(t));
         calculo.operacion = opStr;
 
-        // Consumir ( parametros )
+        // Parsea los parámetros entre paréntesis (aridad y tipos se validan en semántica)
         Token pIzq = consumir(TipoToken.PAREN_IZQ, "Se esperaba (");
         nodo.agregarHijo(t(pIzq));
 
@@ -961,24 +884,17 @@ public class Parser {
         Token pDer = consumir(TipoToken.PAREN_DER, "Se esperaba )");
         nodo.agregarHijo(t(pDer));
 
-        // La firma de cada operación (cantidad/tipos de parámetros) se valida
-        // en la fase semántica (AnalizadorSemantico), como error de llamada.
         ultimoValorSemantico = opStr;
     }
-    //  NO TERMINAL: TIPO_MAGNITUD
-    //  TIPO_MAGNITUD → ELECTRICO | TERMICO | LUMINICO
-    //               | MECANICO | QUIMICO | HIDRAULICO
 
+    /** Consume un token válido de {@code TIPO_MAGNITUD} según {@link Gramatica} o lanza error sintáctico. */
     private Token consumirTipoMagnitud(String mensaje) {
         int prod = Gramatica.obtenerProduccion(Gramatica.TIPO_MAGNITUD, ver().tipo);
         if (prod == -1) throw error(mensaje + contexto());
         return avanzar();
     }
 
-
-    //  NO TERMINAL: LISTA_PARAMS
-    //  LISTA_PARAMS → PARAM LISTA_PARAMS_SIG | ε
-    
+    /** Parsea {@code LISTA_PARAMS} agregando parámetros al {@link Calculo}. */
     private void listaParams(NodoDerivacion nodo, Calculo calculo) {
         int prod = Gramatica.obtenerProduccion(Gramatica.LISTA_PARAMS, ver().tipo);
         if (prod == -1) {
@@ -998,14 +914,11 @@ public class Parser {
                 break;
             }
             case Gramatica.P_PARAMS_EPS:
-                // ε — sin parámetros
                 break;
         }
     }
 
-    
-    //  LISTA_PARAMS_SIG → COMA PARAM LISTA_PARAMS_SIG | ε
-    
+    /** Parsea {@code LISTA_PARAMS_SIG} para parámetros adicionales separados por coma. */
     private void listaParamsSig(NodoDerivacion nodo, Calculo calculo) {
         int prod = Gramatica.obtenerProduccion(Gramatica.LISTA_PARAMS_SIG, ver().tipo);
         if (prod == -1) {
@@ -1027,16 +940,11 @@ public class Parser {
                 break;
             }
             case Gramatica.P_PARAMS_SIG_EPS:
-                // ε
                 break;
         }
     }
 
-    
-    //  NO TERMINAL: PARAM
-    //  PARAM → AMPLITUD ASIGNACION NUMERO | FRECUENCIA ASIGNACION NUMERO
-    //        | VENTANA ASIGNACION NUMERO | CON ASIGNACION ID
-    
+    /** Parsea un {@link Parametro} ({@code amplitud}, {@code frecuencia}, {@code ventana} o {@code con}) del {@link Calculo}. */
     private void param(NodoDerivacion nodo, Calculo calculo) {
         int prod = Gramatica.obtenerProduccion(Gramatica.PARAM, ver().tipo);
         if (prod == -1) {
@@ -1087,24 +995,25 @@ public class Parser {
         }
     }
 
-    
-    //  MÉTODOS AUXILIARES
-    
+    /** Verifica y consume un token del {@link TipoToken} esperado o lanza error sintáctico. */
     private Token consumir(TipoToken tipo, String mensaje) {
         if (verificar(tipo)) return avanzar();
         if (mensaje != null) throw error(mensaje + contexto());
         throw error("Se esperaba " + tipo + contexto());
     }
 
+    /** Comprueba si el token de anticipo coincide con el {@link TipoToken} dado. */
     private boolean verificar(TipoToken tipo) {
         return actual < tokens.size() && tokens.get(actual).tipo == tipo;
     }
 
+    /** Consume el token actual, lo guarda en {@link #ultimoConsumido} y avanza el cursor. */
     private Token avanzar() {
         ultimoConsumido = tokens.get(actual);
         return tokens.get(actual++);
     }
 
+    /** Devuelve el {@link Token} actual de anticipo sin consumirlo. */
     private Token ver() {
         return tokens.get(actual);
     }
@@ -1121,6 +1030,7 @@ public class Parser {
         return sb.toString();
     }
 
+    /** Construye una {@link RuntimeException} de error sintáctico con la línea actual. */
     private RuntimeException error(String mensaje) {
         return new RuntimeException("Error sintactico en linea " + ver().linea + ": " + mensaje);
     }

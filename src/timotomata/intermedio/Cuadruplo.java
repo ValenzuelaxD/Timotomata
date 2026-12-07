@@ -1,40 +1,20 @@
 package timotomata.intermedio;
 
 /**
- * Una instruccion de la representacion intermedia en forma de cuadruplo:
- *
- * <pre>
- *   (operador, argumento 1, argumento 2, resultado)
- * </pre>
- *
- * <p>Los campos que la instruccion no usa valen {@code null} y se muestran
- * como un guion, igual que en la notacion de la asignatura. El campo
- * {@code resultado} es siempre explicito: es lo que permite insertar saltos y
- * etiquetas sin renumerar nada, que es justo lo que un triplo no puede hacer.
- *
- * <p>La {@code linea} es la del fuente que origino la instruccion, para poder
- * situarla en el editor si hiciera falta.
+ * Instrucción de código intermedio con formato {@code (op, arg1, arg2, resultado)} y línea de origen.
+ * Almacenada en {@link TablaCuadruplos}, producida por {@link GeneradorCuadruplos} y consumida por el optimizador.
  */
 public final class Cuadruplo {
 
-    /** Posicion de esta instruccion dentro de la tabla. */
+    // Campos inmutables del cuádruplo y su línea de origen.
     public final int indice;
-
-    /** Operador: aritmetico, relacional, logico, de control o nombrado. */
     public final String op;
-
-    /** Primer operando, o {@code null}. */
     public final String arg1;
-
-    /** Segundo operando, o {@code null}. */
     public final String arg2;
-
-    /** Donde se guarda el resultado, o la etiqueta destino en los saltos. */
     public final String resultado;
-
-    /** Linea del fuente, o {@code 0} si la instruccion no viene de una. */
     public final int linea;
 
+    /** Crea un cuádruplo con su índice secuencial, operador, operandos, resultado y línea. */
     public Cuadruplo(int indice, String op, String arg1, String arg2,
                      String resultado, int linea) {
         this.indice = indice;
@@ -45,18 +25,25 @@ public final class Cuadruplo {
         this.linea = linea;
     }
 
-    /** Texto de un campo, con guion cuando no se usa. */
+    /** Normaliza un campo nulo o vacío devolviendo {@code "-"} para su visualización. */
     private static String campo(String valor) {
         return valor == null || valor.isEmpty() ? "-" : valor;
     }
 
+    /** Devuelve el índice secuencial del cuádruplo dentro de {@link TablaCuadruplos}. */
     public int getIndice() { return indice; }
+    /** Devuelve el operador del cuádruplo o {@code "-"} si está vacío. */
     public String getOp() { return campo(op); }
+    /** Devuelve el primer operando o {@code "-"} si está vacío. */
     public String getArg1() { return campo(arg1); }
+    /** Devuelve el segundo operando o {@code "-"} si está vacío. */
     public String getArg2() { return campo(arg2); }
+    /** Devuelve el destino o resultado del cuádruplo, o {@code "-"} si está vacío. */
     public String getResultado() { return campo(resultado); }
+    /** Devuelve el número de línea fuente asociada al cuádruplo. */
     public int getLinea() { return linea; }
 
+    /** Formatea el cuádruplo como {@code indice: (op, arg1, arg2, resultado)}. */
     @Override
     public String toString() {
         return String.format("%3d: (%s, %s, %s, %s)",

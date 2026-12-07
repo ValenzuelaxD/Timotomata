@@ -4,88 +4,13 @@ import java.util.*;
 import timotomata.lexer.TipoToken;
 
 /**
- * GRAMÁTICA FORMAL DEL LENGUAJE TIMOTOMATA
- * ==========================================
- *
- * Notación BNF:
- *
- *   PROGRAMA      → SENTENCIA PROGRAMA
- *                 | ε
- *
- *   SENTENCIA     → SENSOR ID DOS_PUNTOS TIPO_MAGNITUD PUNTO_COMA
- *                 | UMBRAL ID DOS_PUNTOS TIPO_MAGNITUD ASIGNACION VALOR_UMBRAL PUNTO_COMA
- *                 | SI CONDICION ENTONCES ESTADO ASIGNACION ESTADO_SISTEMA PUNTO_COMA
- *                 | CALCULAR PAREN_IZQ CALCULAR_CUERPO PAREN_DER PUNTO_COMA
- *                 | ESTADO ASIGNACION ESTADO_SISTEMA PUNTO_COMA
- *                 | SINO ASIGNACION ESTADO_SISTEMA PUNTO_COMA
- *                 | MUESTREO ASIGNACION NUMERO PUNTO_COMA
- *
- *   TIPO_MAGNITUD  → ELECTRICO | TERMICO | LUMINICO
- *                 | MECANICO | QUIMICO | HIDRAULICO
- *
- *   CALCULAR_CUERPO → TIPO_OP COMA ID
- *                 | EXPRESION COMA ID
- *
- *   VALOR_UMBRAL  → MENOS NUMERO
- *                 | NUMERO
- *
- *   CONDICION     → NEGACION COMPARACION CONDICION_SIG
- *   NEGACION      → NO NEGACION
- *                 | ε
- *   COMPARACION   → EXPRESION OP_REL EXPRESION
- *   CONDICION_SIG → CONECTOR NEGACION COMPARACION CONDICION_SIG
- *                 | ε
- *   CONECTOR      → Y
- *                 | O
- *
- *   EXPRESION     → TERMINO EXPRESION_SIG
- *   EXPRESION_SIG → MAS TERMINO EXPRESION_SIG
- *                 | MENOS TERMINO EXPRESION_SIG
- *                 | ε
- *
- *   TERMINO       → FACTOR TERMINO_SIG
- *   TERMINO_SIG   → POR FACTOR TERMINO_SIG
- *                 | DIV FACTOR TERMINO_SIG
- *                 | ε
- *
- *   FACTOR        → NUMERO
- *                 | ID
- *                 | ABS PAREN_IZQ EXPRESION PAREN_DER
- *                 | MENOS FACTOR
- *                 | PAREN_IZQ EXPRESION PAREN_DER
- *                 | ESTADO
- *                 | ESTADO_SISTEMA
- *
- *   RAMA_SI_SINO  → SINO ESTADO ASIGNACION ESTADO_SISTEMA
- *                 | ε
- *
- *   OP_REL        → MAYOR | MENOR | IGUAL_IGUAL
- *                 | MAYOR_IGUAL | MENOR_IGUAL | DIFERENTE
- *
- *   TIPO_OP       → SENO PAREN_IZQ LISTA_PARAMS PAREN_DER
- *                 | COSENO PAREN_IZQ LISTA_PARAMS PAREN_DER
- *                 | CUADRADA PAREN_IZQ LISTA_PARAMS PAREN_DER
- *                 | PROMEDIO PAREN_IZQ LISTA_PARAMS PAREN_DER
- *                 | MAXIMO PAREN_IZQ LISTA_PARAMS PAREN_DER
- *                 | SUMA PAREN_IZQ LISTA_PARAMS PAREN_DER
- *                 | EXPRESION
- *
- *   LISTA_PARAMS  → PARAM LISTA_PARAMS_SIG
- *                 | ε
- *
- *   LISTA_PARAMS_SIG → COMA LISTA_PARAMS
- *                      | ε
- *
- *   PARAM         → AMPLITUD ASIGNACION NUMERO
- *                 | FRECUENCIA ASIGNACION NUMERO
- *                 | VENTANA ASIGNACION NUMERO
- *                 | CON ASIGNACION ID
+ * Gramática formal LL(1) del lenguaje Timotomata: no terminales, producciones,
+ * conjuntos FIRST/FOLLOW y tabla de parsing predictivo.
+ * Usada por {@link Parser} para guiar el análisis sintáctico y por {@link DumpTablas} para documentación.
  */
 public class Gramatica {
 
-    
-    //  IDs DE NO TERMINALES
-    
+    // Identificadores numéricos de los no terminales de la gramática.
     public static final int
         PROGRAMA      = 0,
         SENTENCIA     = 1,
@@ -102,14 +27,7 @@ public class Gramatica {
         PARAM         = 12,
         LISTA_PARAMS_SIG = 13,
         TIPO_MAGNITUD = 14,
-        //  Cuerpo de un calcular: una operación nombrada o una expresión,
-        //  siempre seguidas del destino. El canal de entrada ya no es un
-        //  argumento posicional: es el parámetro CON= de la operación. Ver
-        //  SENTENCIA para por qué.
         CALCULAR_CUERPO = 15,
-        //  Los cinco no terminales de la capa booleana. COMPARACION es la hoja
-        //  y la única que se puede traducir a un intervalo de valores; los
-        //  otros cuatro componen sin intervalo.
         NEGACION      = 16,
         COMPARACION   = 17,
         CONDICION_SIG = 18,
@@ -124,6 +42,7 @@ public class Gramatica {
 
     public static final int NUM_NT = 27;
 
+    // Nombres legibles de los no terminales indexados por su identificador.
     public static final String[] NOMBRES_NT = {
         "PROGRAMA", "SENTENCIA", "VALOR_UMBRAL",
         "CONDICION", "EXPRESION", "EXPRESION_SIG",
@@ -135,9 +54,7 @@ public class Gramatica {
         "RAMA_SINO_BLOQUE", "CONTINUA_SINO"
     };
 
-    
-    //  IDs DE PRODUCCIONES
-    
+    // Identificadores numéricos de las producciones de la gramática.
     public static final int
         P_PROGRAMA_REC    = 0,
         P_PROGRAMA_EPS    = 1,
@@ -221,20 +138,17 @@ public class Gramatica {
 
     public static final int NUM_PROD = 79;
 
-    
-    //  CODIFICACIÓN DE SÍMBOLOS
-    
-    // Terminal: ordinal de TipoToken (0..35, siendo EOF el último)
-    // No terminal: -(id + 1) → valores negativos (-1..-14)
+    // Codificación de símbolos: terminal >= 0 (ordinal de TipoToken); no terminal < 0 (-(id + 1)).
+    /** Codifica un {@link TipoToken} terminal como entero no negativo. */
     static int T(TipoToken t) { return t.ordinal(); }
+    /** Codifica un identificador de no terminal como entero negativo. */
     static int NT(int nt)     { return -(nt + 1); }
+    /** Indica si un símbolo codificado corresponde a un terminal. */
     static boolean esTerminal(int sym)   { return sym >= 0; }
+    /** Decodifica el índice de un no terminal a partir de su representación negativa. */
     static int idNoTerminal(int sym)     { return -sym - 1; }
 
-    
-    //  PRODUCCIONES
-    
-    // Cada producción: { cabeza_nt_codificado, sym1, sym2, ... }
+    // Cada fila es { cabeza_nt, sym1, sym2, ... }; longitud 1 representa ε.
     public static final int[][] PRODUCCIONES = {
         /*  0 */ { NT(PROGRAMA),     NT(SENTENCIA), NT(PROGRAMA) },
         /*  1 */ { NT(PROGRAMA) },                                    // ε
@@ -329,11 +243,7 @@ public class Gramatica {
         /* 50 */ { NT(FACTOR),       T(TipoToken.PAREN_IZQ),  NT(EXPRESION),
                                        T(TipoToken.PAREN_DER) },
 
-        // --- Capa booleana de la condicion -----------------------------------
-        //  CONDICION factoriza el NO inicial y la cadena de conectores. NO va
-        //  antes de COMPARACION y no antes de CONDICION_SIG: por eso
-        //  `no a > 10 y b < 2` se lee `no(a > 10) y b < 2`.
-
+        // Capa booleana: NO aplica solo a la comparación inmediata.
         /* 51 */ { NT(NEGACION),      T(TipoToken.NO), NT(NEGACION) },
         /* 52 */ { NT(NEGACION) },                                  // ε
 
@@ -354,21 +264,12 @@ public class Gramatica {
         /* 61 */ { NT(CONDICION),    NT(NEGACION), NT(COMPARACION),
                                        NT(CONDICION_SIG) },
 
-        // --- Cuerpo de calcular ------------------------------------------------
-        //  El canal de entrada NO es un argumento posicional: es el parametro
-        //  CON= de la operacion. Hace falta porque `calcular(v, op, d)` y
-        //  `calcular(expr, d)` empezarían con los mismos tokens
-        //  —CALCULAR ( ID— y una tabla LL(1) no podria elegir entre las dos.
-        //  Con el canal dentro de la operacion, las familias arrancan con
-        //  tokens distintos: una palabra reservada, o el inicio de una
-        //  expresion. La decision sigue siendo de un solo token.
-
+        // El canal de entrada va como parámetro CON= dentro de TIPO_OP para mantener LL(1).
         /* 62 */ { NT(CALCULAR_CUERPO), NT(TIPO_OP),   T(TipoToken.COMA),
                                        T(TipoToken.ID) },
         /* 63 */ { NT(CALCULAR_CUERPO), NT(EXPRESION), T(TipoToken.COMA),
                                        T(TipoToken.ID) },
 
-        // --- Actuadores y bloques estructurados ------------------------------
         /* 64 */ { NT(SENTENCIA),      T(TipoToken.ACTUADOR),   T(TipoToken.ID),
                                        T(TipoToken.PUNTO_COMA) },
         /* 65 */ { NT(SENTENCIA),      T(TipoToken.ID),         T(TipoToken.ASIGNACION),
@@ -402,32 +303,11 @@ public class Gramatica {
         /* 78 */ { NT(CONTINUA_SINO),  NT(BLOQUE) },
     };
 
-    
-    //  FIRST y FOLLOW SETS
-    
+    // Conjuntos FIRST, anulabilidad, FOLLOW, tabla predictiva LL(1) y conflictos.
     public static final BitSet[] FIRST = new BitSet[NUM_NT];
     public static final boolean[] FIRST_EPS = new boolean[NUM_NT];
     public static final BitSet[] FOLLOW = new BitSet[NUM_NT];
-
-    
-    //  TABLA DE PARSING LL(1)
-    
     public static final int[][] TABLA = new int[NUM_NT][TipoToken.values().length];
-
-    /**
-     * Celdas donde dos producciones del mismo no terminal reclaman el mismo
-     * token de anticipo.
-     *
-     * <p>La tabla se construye asignando sobre una matriz inicializada a −1, así
-     * que sin esta comprobación un conflicto LL(1) se perdería: la segunda
-     * producción simplemente pisaría a la primera y el parser elegiría una de
-     * las dos sin avisar. La gramática es un dato, y "es LL(1)" es una
-     * propiedad que conviene poder verificar en vez de suponer.
-     *
-     * <p>Se declara antes del bloque estático de abajo a propósito: Java
-     * inicializa los campos estáticos en orden de fuente, y
-     * {@link #construirTabla()} ya lo necesita.
-     */
     private static final List<String> CONFLICTOS = new ArrayList<>();
 
     static {
@@ -441,13 +321,12 @@ public class Gramatica {
         construirTabla();
     }
 
-    
-    //  CÁLCULO DE FIRST
-    
+    /** Calcula por punto fijo los conjuntos FIRST y la anulabilidad ({@link #FIRST_EPS}) de cada no terminal. */
     static void calcularFIRST() {
         boolean cambios;
         do {
             cambios = false;
+            // Evalúa cada producción propagando terminales y FIRST de no terminales anulables
             for (int[] prod : PRODUCCIONES) {
                 int cabeza = idNoTerminal(prod[0]);
                 boolean todoEpsilon = true;
@@ -477,6 +356,7 @@ public class Gramatica {
                     }
                 }
 
+                // Marca la cabeza como anulable si todo el cuerpo deriva en ε
                 if (todoEpsilon && !FIRST_EPS[cabeza]) {
                     FIRST_EPS[cabeza] = true;
                     cambios = true;
@@ -485,9 +365,7 @@ public class Gramatica {
         } while (cambios);
     }
 
-    
-    //  CÁLCULO DE FOLLOW
-    
+    /** Calcula por punto fijo los conjuntos FOLLOW propagando FIRST(beta) y FOLLOW de la cabeza. */
     static void calcularFOLLOW() {
         FOLLOW[PROGRAMA].set(TipoToken.EOF.ordinal());
 
@@ -502,6 +380,7 @@ public class Gramatica {
                     if (esNoTerminal(sym)) {
                         int nt = idNoTerminal(sym);
 
+                        // Calcula FIRST del sufijo beta posterior al no terminal
                         BitSet firstBeta = new BitSet();
                         boolean betaEpsilon = true;
                         for (int j = i + 1; j < prod.length; j++) {
@@ -523,6 +402,7 @@ public class Gramatica {
                             }
                         }
 
+                        // Propaga FIRST(beta) y, si beta es anulable, FOLLOW(cabeza) hacia FOLLOW(nt)
                         for (int t = firstBeta.nextSetBit(0); t >= 0;
                                 t = firstBeta.nextSetBit(t + 1)) {
                             if (!FOLLOW[nt].get(t)) {
@@ -546,15 +426,13 @@ public class Gramatica {
         } while (cambios);
     }
 
-    
-    //  CONSTRUCCIÓN DE LA TABLA LL(1)
-    
-
+    /** Rellena la tabla predictiva LL(1) ({@link #TABLA}) usando FIRST y FOLLOW para {@link Parser}. */
     static void construirTabla() {
         for (int p = 0; p < PRODUCCIONES.length; p++) {
             int[] prod = PRODUCCIONES[p];
             int cabeza = idNoTerminal(prod[0]);
 
+            // Calcula FIRST del cuerpo de la producción y si es anulable
             BitSet firstCuerpo = new BitSet();
             boolean cuerpoEpsilon = true;
             for (int i = 1; i < prod.length; i++) {
@@ -576,6 +454,7 @@ public class Gramatica {
                 }
             }
 
+            // Anota la producción en FIRST(cuerpo) y, si deriva en ε, en FOLLOW(cabeza)
             for (int t = firstCuerpo.nextSetBit(0); t >= 0;
                     t = firstCuerpo.nextSetBit(t + 1)) {
                 anotar(cabeza, t, p);
@@ -603,23 +482,17 @@ public class Gramatica {
         TABLA[noTerminal][token] = prod;
     }
 
-    /**
-     * Conflictos LL(1) detectados al construir la tabla.
-     *
-     * <p>Debe estar vacío. Si alguna vez no lo está, la gramática necesita una
-     * producción intermedia o un factor común, no un caso especial en el parser.
-     */
+    /** Conflictos LL(1) detectados al construir la tabla (debe estar vacío). */
     public static List<String> conflictos() {
         return Collections.unmodifiableList(CONFLICTOS);
     }
 
-    
-    //  CONSULTA
-    
+    /** Consulta en {@link #TABLA} la producción LL(1) para un no terminal y token de anticipo. */
     public static int obtenerProduccion(int noTerminal, TipoToken lookahead) {
         return TABLA[noTerminal][lookahead.ordinal()];
     }
 
+    /** Formatea una producción como cadena legible ({@code CABEZA → cuerpo}). */
     public static String nombreProduccion(int prodId) {
         if (prodId < 0 || prodId >= PRODUCCIONES.length) return "???";
         int[] prod = PRODUCCIONES[prodId];
@@ -639,5 +512,6 @@ public class Gramatica {
         return sb.toString();
     }
 
+    /** Indica si un símbolo codificado corresponde a un no terminal. */
     static boolean esNoTerminal(int sym) { return sym < 0; }
 }

@@ -9,21 +9,25 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Carga y aplica el icono del producto a la ventana principal y a los
- * diálogos. Los PNG se cargan una sola vez y se reutilizan: un diálogo nuevo
- * no debe volver a leer el disco ni mostrar el icono genérico de JavaFX.
+ * Carga en caché los iconos PNG de la aplicación y los asigna a ventanas y
+ * diálogos JavaFX. Usada por {@link MainApp}, {@link AppController} y
+ * {@link PanelDerivacion}.
  */
 final class Iconos {
 
+    // Nombres de los archivos de icono en distintas resoluciones.
     private static final String[] NOMBRES = {
         "logo-512.png", "logo-128.png", "logo-48.png", "logo-32.png"
     };
 
+    // Caché compartida de imágenes de icono ya cargadas.
     private static List<Image> cache;
 
+    /** Evita instanciar esta clase utilitaria. */
     private Iconos() {
     }
 
+    /** Asigna los iconos en caché a la ventana {@link Stage} indicada. */
     static void aplicar(Stage stage) {
         if (stage == null) return;
         List<Image> iconos = imagenes();
@@ -32,11 +36,7 @@ final class Iconos {
         }
     }
 
-    /**
-     * Aplica el icono al diálogo cuando su ventana ya existe. Se llama desde
-     * el evento {@code onShown}, no antes: hasta que el diálogo se muestra no
-     * hay un {@link Stage} al que asignarle la lista de iconos.
-     */
+    /** Asigna los iconos al {@link Stage} del diálogo (invocar desde {@code onShown}). */
     static void aplicar(Dialog<?> dialogo) {
         if (dialogo == null || dialogo.getDialogPane().getScene() == null) return;
         if (dialogo.getDialogPane().getScene().getWindow() instanceof Stage stage) {
@@ -44,6 +44,7 @@ final class Iconos {
         }
     }
 
+    /** Devuelve los iconos PNG cargados, inicializando la caché una sola vez. */
     private static List<Image> imagenes() {
         if (cache != null) return cache;
         List<Image> lista = new ArrayList<>();
@@ -57,13 +58,12 @@ final class Iconos {
         return lista;
     }
 
+    /** Carga una imagen de icono desde el classpath o desde disco como respaldo. */
     private static Image cargar(String nombre) {
         var url = Iconos.class.getResource(nombre);
         if (url != null) {
             return new Image(url.toExternalForm());
         }
-        // Fallback para ejecuciones desde VS Code, donde los recursos del
-        // paquete no siempre se copian al directorio de clases.
         File archivo = new File("src/timotomata/ui/" + nombre);
         return archivo.exists() ? new Image(archivo.toURI().toString()) : null;
     }

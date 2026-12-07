@@ -27,39 +27,25 @@ import timotomata.semantic.AnalizadorSemantico;
 import timotomata.simbolos.Simbolo;
 
 /**
- * COMPILADOR DE LÍNEA DE COMANDOS
- * ================================
- *
- * Corre las cuatro fases del front-end sobre un archivo y vuelca el resultado,
- * sin abrir la interfaz gráfica.
- *
- * <pre>
- *   java timotomata.tools.CompiladorCLI tests/test_tipos.txt
- *   java timotomata.tools.CompiladorCLI -v tests/*.txt
- * </pre>
- *
- * <p>La GUI viene mostrando tokens, tabla de símbolos y errores, pero medirlos
- * exige abrirla. Para todo lo que se depura iterando sobre la gramática — la
- * tabla LL(1) que se regenera sola, el conteo de reglas, el grafo de flujo de
- * datos — hace falta un punto de entrada que devuelva texto plano y salga con un
- * código de retorno utilizable desde un script.
- *
- * <h2>Salida</h2>
- * Devuelve 1 si hubo cualquier error, 0 si el programa compila limpio. Eso lo
- * hace utilizable como comprobación en integración continua sin escribir un
- * framework de tests: {@code CompiladorCLI tests/*.txt && echo OK}.
+ * Punto de entrada por línea de comandos que orquesta el pipeline completo del compilador:
+ * {@link Lexer}, {@link Parser}, {@link AnalizadorSemantico}, {@link GeneradorCuadruplos},
+ * {@link OptimizadorCuadruplos} y, con {@code --objeto}, {@link GeneradorCodigoObjeto}.
+ * Sale con código 0 si todos los archivos compilan sin errores y 1 en caso contrario.
  */
 public final class CompiladorCLI {
 
+    // Banderas globales de ejecución configuradas desde la línea de comandos
     private static boolean verbose = false;
     private static boolean generarObjeto = false;
 
+    /** Procesa las banderas de línea de comandos y compila cada archivo fuente indicado. */
     public static void main(String[] args) throws IOException {
         if (args.length == 0) {
             System.err.println("uso: CompiladorCLI [-v] [--objeto] <archivo.txt> [mas archivos...]");
             System.exit(2);
         }
 
+        // Separa banderas de opción y rutas de archivos fuente
         List<Path> archivos = new ArrayList<>();
         for (String a : args) {
             if (a.equals("-v") || a.equals("--verbose")) verbose = true;
@@ -67,6 +53,7 @@ public final class CompiladorCLI {
             else archivos.add(Path.of(a));
         }
 
+        // Compila cada archivo fuente indicado y acumula los resultados
         int fallos = 0;
         int rutasInexistentes = 0;
         for (Path p : archivos) {
@@ -94,6 +81,7 @@ public final class CompiladorCLI {
     private static boolean compilar(Path ruta) throws IOException {
         System.out.println("=== " + ruta.getFileName() + " ===");
 
+        // Ejecuta las fases léxica, sintáctica y semántica
         String fuente = Files.readString(ruta, StandardCharsets.UTF_8);
 
         Lexer lexer = new Lexer(fuente);
@@ -109,6 +97,7 @@ public final class CompiladorCLI {
             erroresSemanticos = new AnalizadorSemantico().analizar(programa, tokens);
         }
 
+        // Imprime resumen de conteos, errores y volcado verboso si aplica
         System.out.printf("  %d tokens - lexico %d - sintactico %d - semantico %d%n",
             tokens.size(), erroresLexicos.size(), erroresSintacticos.size(),
             erroresSemanticos.size());
@@ -124,6 +113,7 @@ public final class CompiladorCLI {
         boolean limpio = erroresLexicos.isEmpty() && erroresSintacticos.isEmpty()
             && erroresSemanticos.isEmpty();
 
+        // Genera y guarda el archivo .asm si se solicitó --objeto y no hubo errores
         if (generarObjeto && limpio) {
             TablaCuadruplos cuadruplos = new GeneradorCuadruplos().generar(programa);
             List<String> nombresUsuario = programa.simbolos.todos().stream()
@@ -145,7 +135,9 @@ public final class CompiladorCLI {
         return limpio;
     }
 
+    /** Imprime en modo verboso gramática, símbolos, reglas, cuádruplos y resultado de {@link OptimizadorCuadruplos}. */
     private static void volcar(Programa programa, boolean sinErrores) {
+        // Muestra el estado de la gramática LL(1)
         List<String> conflictos = Gramatica.conflictos();
         System.out.println("  -- gramatica --");
 
@@ -158,6 +150,7 @@ public final class CompiladorCLI {
             for (String c : conflictos) System.out.println("       " + c);
         }
 
+        // Imprime tabla de símbolos, flujo de datos y memoria por cálculo
         System.out.println("  -- tabla de simbolos --");
         for (Simbolo s : programa.simbolos.todos()) {
             System.out.printf("     %-22s %-7s %-11s %-4s linea %d%n",
@@ -182,6 +175,7 @@ public final class CompiladorCLI {
             }
         }
 
+        // Muestra configuración general y reglas de transición
         System.out.printf("  -- %d regla(s), muestreo = %s, estado inicial = %s, por defecto = %s%n",
             programa.reglas.size(),
             programa.muestreo == null ? "sin declarar" : programa.muestreo + " s",
@@ -193,6 +187,7 @@ public final class CompiladorCLI {
             System.out.printf("     linea %-4d %s  ->  %s%n", r.linea, r.condicion, r.estado);
         }
 
+        // Emite código intermedio y optimizado únicamente cuando no hubo errores
         if (sinErrores) {
             TablaCuadruplos cuadruplos = new GeneradorCuadruplos().generar(programa);
             System.out.printf("  -- codigo intermedio (%d cuadruplos) --%n",

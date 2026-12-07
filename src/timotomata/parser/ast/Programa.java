@@ -9,91 +9,37 @@ import timotomata.semantic.TipoSensor;
 import timotomata.simbolos.TablaSimbolos;
 
 /**
- * Raíz del AST: el programa completo.
- *
- * <h2>Semántica de ejecución</h2>
- *
- * <p>Un programa Timotomata es un <b>kernel de muestreo</b>. La máquina lo
- * ejecuta una vez por instante {@code t = 0, 1, 2, …}, y en cada pasada:
- *
- * <ol>
- *   <li>Lee el valor de cada canal físico.</li>
- *   <li>Ejecuta los {@code calcular} <b>en el orden del fuente</b>, escribiendo
- *       cada resultado en su señal derivada.</li>
- *   <li>Evalúa las reglas <b>en el orden del fuente, y gana la primera que se
- *       cumpla</b>. Si ninguna se cumple, queda el estado de
- *       {@link #estadoPorDefecto}.</li>
- *   <li>El resultado observable es {@code estado}.</li>
- * </ol>
- *
- * <p>La precedencia "gana la primera" es parte del lenguaje: es lo que
- * determina qué reglas son alcanzables y cuáles quedan sombreadas.
- *
- * <p>Las cuatro colecciones planas (`sensores`, `umbrales`, `reglas`,
- * `calculos`) se conservan porque las consume el analizador semántico y la
- * interfaz. A ellas se suma la información que las fases posteriores necesitan
- * y que antes no existía:
- *
- * <ul>
- *   <li>{@link #sensoresDeclarados} — cada canal con su tipo declarado y línea.</li>
- *   <li>{@link #muestreo} — el reloj del programa: segundos por tick.</li>
- *   <li>{@link #estadoInicial} — valor de {@code estado} antes de la primera regla.</li>
- *   <li>{@link #estadoPorDefecto} — valor de {@code sino = X;} cuando nada dispara.</li>
- *   <li>{@link #simbolos} — la tabla de símbolos con atributos.</li>
- * </ul>
+ * Nodo raíz del AST que agrupa declaraciones, sentencias ejecutables y la {@link TablaSimbolos} del programa.
+ * Construido por {@link timotomata.parser.Parser} y consumido por {@code AnalizadorSemantico},
+ * {@code GeneradorCuadruplos} y {@code AppController}.
  */
 public class Programa {
 
-    // ─── Colecciones existentes (sin cambios de comportamiento) ───
+    // Colecciones principales de sensores, umbrales, reglas y cálculos del programa.
     public List<String> sensores = new ArrayList<>();
     public Map<String, Double> umbrales = new LinkedHashMap<>();
     public List<Regla> reglas = new ArrayList<>();
     public List<Calculo> calculos = new ArrayList<>();
 
-    // ─── Actuadores y sentencias estructuradas ───
-    /** Salidas/actuadores declarados con {@code actuador nombre;}. */
+    // Lista de actuadores declarados y sentencias ejecutables en orden de aparición.
     public List<String> actuadores = new ArrayList<>();
-
-    /**
-     * Sentencias ejecutables de nivel raíz en orden de fuente: {@link Calculo},
-     * {@link Regla}, {@link SiBloque} y {@link AsignacionActuador}.
-     */
     public List<Sentencia> sentencias = new ArrayList<>();
 
-    // ─── Información nueva ───
-    /** Canales con su tipo declarado y línea. */
+    // Declaraciones detalladas de sensores y configuración de estados inicial/defecto.
     public List<Sensor> sensoresDeclarados = new ArrayList<>();
-
-    /** Valor de `estado` fijado antes de cualquier regla, o {@code null}. */
     public String estadoInicial;
-
-    /** Línea del fuente donde aparece `estado = X;` (0 si no hay). */
     public int lineaEstadoInicial;
-
-    /** Valor de `sino = X;`: salida cuando ninguna regla se cumple. */
     public String estadoPorDefecto;
-
-    /** Línea del fuente donde aparece `sino = X;` (0 si no hay). */
     public int lineaEstadoPorDefecto;
 
-    /**
-     * Duración de un tick de muestreo, en segundos (`muestreo = 0.01;`).
-     *
-     * <p>Es el reloj del programa. Sin él no se puede generar el kernel de
-     * muestreo, y las operaciones con memoria ({@code PROMEDIO},
-     * {@code SENO}) no tienen base temporal contra la cual validar.
-     */
+    // Periodo de muestreo en segundos (reloj del programa).
     public Double muestreo;
-
-    /** Línea de la declaración de `muestreo`. */
     public int lineaMuestreo;
 
-    /** Tabla de símbolos con atributos, construida durante el parseo. */
+    // Tabla de símbolos construida durante el análisis sintáctico y semántico.
     public TablaSimbolos simbolos = new TablaSimbolos();
 
-    // ─── Consultas ───
-
-    /** Sensor por nombre, o {@code null}. */
+    /** Busca un {@link Sensor} declarado por nombre o devuelve {@code null} si no existe. */
     public Sensor sensor(String nombre) {
         for (Sensor s : sensoresDeclarados) {
             if (s.nombre().equals(nombre)) return s;
@@ -101,15 +47,7 @@ public class Programa {
         return null;
     }
 
-    /**
-     * Tipo declarado de un símbolo medible, o {@code null}.
-     *
-     * <p>Consulta primero la tabla de símbolos, que conoce tanto los canales
-     * declarados como las señales derivadas, y solo después la lista de
-     * sensores como respaldo. Sin ese orden, una señal cuyo canal de origen es
-     * otra señal —{@code calcular(voltaje_prom, voltaje_prom * 1.1, ajustado)}—
-     * resolvería su tipo a {@code null} y quedaría sin verificar para siempre.
-     */
+    /** Resuelve el tipo físico desde {@link #simbolos} (incluye señales derivadas) con respaldo en {@link #sensoresDeclarados}. */
     public TipoSensor tipoDe(String nombre) {
         TipoSensor t = simbolos.tipoDe(nombre);
         if (t != null) return t;
@@ -133,6 +71,7 @@ public class Programa {
         return acc;
     }
 
+    /** Recorre recursivamente sentencias y bloques agregando nodos {@link Calculo} sin duplicados. */
     private static void recolectarCalculos(Sentencia s, List<Calculo> acc, java.util.Set<Calculo> vistos) {
         if (s == null) return;
         if (s instanceof Calculo c) {
@@ -145,6 +84,7 @@ public class Programa {
         }
     }
 
+    /** Imprime en salida estándar un resumen de sensores, umbrales, reglas y cálculos del programa. */
     public void imprimir() {
         System.out.println("Programa");
         System.out.println("  Sensores: " + sensores);

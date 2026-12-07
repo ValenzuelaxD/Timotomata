@@ -30,56 +30,19 @@ import timotomata.parser.ast.Variable;
 import timotomata.simbolos.Simbolo;
 
 /**
- * Genera la tabla de cuadruplos de un programa Timotomata a partir del AST.
- *
- * <p>El programa se traduce en el orden en que la maquina lo ejecuta:
- *
- * <ol>
- *   <li>El estado inicial, si lo hay.</li>
- *   <li>Los {@code calcular} en orden de fuente.</li>
- *   <li>Las reglas en orden de fuente.</li>
- *   <li>El estado por defecto de {@code sino = X;}, si lo hay.</li>
- * </ol>
- *
- * <h2>Gana la primera regla</h2>
- *
- * <p>La semantica del lenguaje es que la primera regla que se cumple es la que
- * fija el estado, y las siguientes ya no se evaluan. Por eso cada regla que
- * dispara termina en un {@code GOTO FIN}, y la etiqueta {@code FIN} va despues
- * del estado por defecto: solo la alcanza quien no disparo ninguna regla. Sin
- * ese salto, dos reglas podrian escribir {@code estado} en el mismo muestreo.
- *
- * <h2>Asignaciones</h2>
- *
- * <p>{@code estado} se asigna como valor ({@code (=, PICO, -, estado)}) porque
- * es un registro de maquina, no una magnitud. Las senales derivadas solo se
- * escriben desde {@code calcular}, y siempre a traves de un temporal para que
- * la tabla sea uniforme.
- *
- * <h2>Inicializacion y cuerpo</h2>
- *
- * <p>La asignacion de {@code estado = X;} aparece al principio porque forma
- * parte del programa, pero se ejecuta una sola vez: el resto de la tabla
- * (calculos, reglas y {@code sino}) es el cuerpo que la maquina repite en cada
- * muestreo. Un ejecutor tendria que separar ambas partes para conservar el
- * estado entre ticks; la tabla, como representacion, las muestra seguidas.
+ * Traduce un AST {@link Programa} validado a una {@link TablaCuadruplos} de instrucciones {@link Cuadruplo}.
+ * Recibe el programa del {@code Parser}/{@code AnalizadorSemantico} y produce el código intermedio para {@code OptimizadorCuadruplos}.
  */
 public final class GeneradorCuadruplos {
 
-    /** Nombre del registro de maquina que guarda el estado. */
+    // Constantes de nombres internos y estado de construcción de la tabla
     private static final String ESTADO = "estado";
-
-    /** Etiqueta a la que saltan las reglas que ya dispararon. */
     private static final String ETIQUETA_FIN = "FIN";
 
     private TablaCuadruplos tabla;
     private boolean emitioGotoFin;
 
-    /**
-     * Traduce el programa completo.
-     *
-     * @return la tabla de cuadruplos; vacia si el programa es {@code null}.
-     */
+    /** Traduce el programa completo a cuádruplos; devuelve tabla vacía si es {@code null}. */
     public TablaCuadruplos generar(Programa programa) {
         emitioGotoFin = false;
         if (programa == null) {
@@ -87,12 +50,15 @@ public final class GeneradorCuadruplos {
             return tabla;
         }
 
+        // Inicializa la tabla reservando los nombres declarados por el usuario
         List<String> nombresUsuario = new ArrayList<>();
         for (Simbolo s : programa.simbolos.todos()) {
             nombresUsuario.add(s.nombre());
         }
         tabla = new TablaCuadruplos(nombresUsuario);
 
+        // Recolecta y ordena por línea las inicializaciones de muestreo, umbrales y estado
+        /** Registro local para ordenar inicializaciones de muestreo, umbrales y estado por línea. */
         record Inicializacion(String valor, String destino, int linea) {}
         List<Inicializacion> inits = new ArrayList<>();
 
@@ -117,6 +83,7 @@ public final class GeneradorCuadruplos {
             tabla.emitir("=", init.valor(), null, init.destino(), init.linea());
         }
 
+        // Detecta si el programa usa bloques estructurados/actuadores para elegir el modo de emisión
         boolean usaEstructurado = false;
         for (Sentencia s : programa.sentencias) {
             if (s instanceof SiBloque || s instanceof AsignacionActuador) {
@@ -125,16 +92,13 @@ public final class GeneradorCuadruplos {
             }
         }
 
+        // Emite el cuerpo en modo estructurado o clásico (cálculos + reglas + defecto)
         if (usaEstructurado) {
-            // En modo estructurado, si se declaro defecto pero no estado inicial,
-            // se fija al inicio para no sobrescribir asignaciones hechas por los bloques.
             if (programa.estadoPorDefecto != null && programa.estadoInicial == null) {
                 tabla.emitir("=", estado(programa.estadoPorDefecto), null, ESTADO,
                     programa.lineaEstadoPorDefecto);
             }
             for (Sentencia s : programa.sentencias) {
-                // Las reglas cortas mezcladas con bloques/actuadores se ejecutan secuencialmente
-                // sin GOTO FIN global, para no omitir bloques o actuadores posteriores.
                 generarSentencia(s, true);
             }
         } else {
@@ -145,8 +109,6 @@ public final class GeneradorCuadruplos {
                 generarRegla(regla);
             }
 
-            // El estado por defecto solo se alcanza si ninguna regla disparo:
-            // todas las que disparan saltan a FIN, que va justo despues.
             if (programa.estadoPorDefecto != null) {
                 tabla.emitir("=", estado(programa.estadoPorDefecto), null, ESTADO,
                     programa.lineaEstadoPorDefecto);
@@ -160,12 +122,11 @@ public final class GeneradorCuadruplos {
         return tabla;
     }
 
-    // =============================================================
-    //  SENTENCIAS ESTRUCTURADAS (BLOQUES, SI ANIDADOS Y ACTUADORES)
-    // =============================================================
-
+    /** Emite en {@link TablaCuadruplos} los cuádruplos correspondientes a cualquier {@link Sentencia}. */
     private void generarSentencia(Sentencia s, boolean enBloque) {
         if (s == null) return;
+
+        // Despacha cálculos, reglas y asignaciones directas
         if (s instanceof Calculo c) {
             generarCalculo(c);
         } else if (s instanceof Regla r) {
@@ -179,7 +140,9 @@ public final class GeneradorCuadruplos {
         } else if (s instanceof AsignacionActuador aa) {
             String valor = generarExpresion(aa.expresion);
             tabla.emitir("=", valor, null, aa.actuador, aa.linea);
-        } else if (s instanceof Bloque b) {
+        }
+        // Despacha bloques anidados y condicionales estructurados
+        else if (s instanceof Bloque b) {
             for (Sentencia hija : b.sentencias) {
                 generarSentencia(hija, true);
             }
@@ -188,6 +151,7 @@ public final class GeneradorCuadruplos {
         }
     }
 
+    /** Emite los cuádruplos de una {@link Sentencia} fuera de un bloque estructurado. */
     private void generarSentencia(Sentencia s) {
         generarSentencia(s, false);
     }
@@ -198,6 +162,8 @@ public final class GeneradorCuadruplos {
         String etiquetaFalsa = tabla.nuevaEtiqueta();
         tabla.emitir("JF", condicion, null, etiquetaFalsa, regla.linea);
         tabla.emitir("=", estado(regla.estado), null, ESTADO, regla.linea);
+
+        // Emite rama alternativa si existe o cierra la etiqueta falsa
         if (regla.tieneRamaSino()) {
             String etiquetaFin = tabla.nuevaEtiqueta();
             tabla.emitir("GOTO", null, null, etiquetaFin, regla.linea);
@@ -209,6 +175,7 @@ public final class GeneradorCuadruplos {
         }
     }
 
+    /** Traduce un bloque condicional {@link SiBloque} con saltos condicionales y etiquetas. */
     private void generarSiBloque(SiBloque sb) {
         String condicion = generarCondicion(sb.condicion);
         String etiquetaFalsa = tabla.nuevaEtiqueta();
@@ -216,6 +183,7 @@ public final class GeneradorCuadruplos {
         tabla.emitir("JF", condicion, null, etiquetaFalsa, sb.linea);
         generarSentencia(sb.entonces, true);
 
+        // Emite bloque sino con etiqueta de cierre si existe rama alternativa
         if (sb.sino != null) {
             String etiquetaFinSi = tabla.nuevaEtiqueta();
             tabla.emitir("GOTO", null, null, etiquetaFinSi, sb.linea);
@@ -227,10 +195,7 @@ public final class GeneradorCuadruplos {
         }
     }
 
-    // =============================================================
-    //  CALCULOS
-    // =============================================================
-
+    /** Emite los cuádruplos de un {@link Calculo} por expresión u operación y asigna su destino. */
     private void generarCalculo(Calculo calculo) {
         if (calculo == null) return;
 
@@ -243,25 +208,12 @@ public final class GeneradorCuadruplos {
         }
     }
 
-    /**
-     * Emite la operacion nombrada y devuelve el temporal con su resultado.
-     *
-     * <p>Solo hay dos huecos de argumento, asi que cada operacion usa los que
-     * le sirven:
-     *
-     * <ul>
-     *   <li>{@code PROMEDIO}, {@code MAXIMO} - canal y ventana.</li>
-     *   <li>{@code SENO}, {@code COSENO}, {@code CUADRADA} - amplitud y
-     *       frecuencia; el canal {@code CON=} es declarativo, el generador no
-     *       lo lee (construye la onda a partir del reloj).</li>
-     *   <li>{@code SUMA} - se encadena de dos en dos para admitir 2 o mas
-     *       canales.</li>
-     * </ul>
-     */
+    /** Emite una operación nombrada (PROMEDIO, MAXIMO, generadores de onda o SUMA encadenada) y devuelve su temporal. */
     private String generarOperacion(Calculo calculo) {
         String op = calculo.operacion == null
             ? "?" : calculo.operacion.toUpperCase(Locale.ROOT);
 
+        // Selecciona los operandos según la categoría de la operación
         switch (calculo.operacion == null ? "" : calculo.operacion.toLowerCase(Locale.ROOT)) {
             case "promedio":
             case "maximo":
@@ -275,11 +227,9 @@ public final class GeneradorCuadruplos {
                     parametro(calculo, "frecuencia"), calculo.linea);
 
             case "suma": {
+                // Encadena los canales de SUMA en cuádruplos binarios sucesivos
                 List<String> canales = calculo.canales();
                 if (canales.size() < 2) {
-                    // La fase semantica ya rechaza SUMA con menos de dos CON.
-                    // Se emite igual para no romper la tabla de un programa
-                    // que solo tiene errores semanticos.
                     return emitirTemporal(op, canales.isEmpty() ? null : canales.get(0),
                         null, calculo.linea);
                 }
@@ -295,14 +245,14 @@ public final class GeneradorCuadruplos {
         }
     }
 
-    /** Reserva un temporal nuevo en el instante de emision y devuelve su nombre. */
+    /** Reserva un temporal en {@link TablaCuadruplos}, emite la operación y devuelve su nombre. */
     private String emitirTemporal(String op, String arg1, String arg2, int linea) {
         String temporal = tabla.nuevoTemporal();
         tabla.emitir(op, arg1, arg2, temporal, linea);
         return temporal;
     }
 
-    /** Valor de un parametro con nombre, o {@code null} si no aparece. */
+    /** Busca el valor de un {@link Parametro} por nombre dentro de un {@link Calculo}. */
     private static String parametro(Calculo calculo, String nombre) {
         for (Parametro p : calculo.parametros) {
             if (p.nombre != null && p.nombre.equalsIgnoreCase(nombre)) {
@@ -312,20 +262,11 @@ public final class GeneradorCuadruplos {
         return null;
     }
 
-    // =============================================================
-    //  EXPRESIONES
-    // =============================================================
-
-    /**
-     * Traduce una expresion y devuelve el operando que la representa.
-     *
-     * <p>Un literal o una variable no generan instruccion: se usan
-     * directamente como argumento. Lo que genera instruccion es cada nodo
-     * interno, y su resultado queda en un temporal nuevo.
-     */
+    /** Traduce recursivamente una {@link Expresion} a cuádruplos y devuelve el operando resultado. */
     private String generarExpresion(Expresion expresion) {
         if (expresion == null) return null;
 
+        // Resuelve hojas: literales numéricos, variables y referencias de estado
         if (expresion instanceof Numero numero) {
             return literal(numero.valor);
         }
@@ -338,6 +279,8 @@ public final class GeneradorCuadruplos {
         if (expresion instanceof LiteralEstado literalEstado) {
             return estado(literalEstado.nombre);
         }
+
+        // Emite operaciones unarias (NEG, ABS) y binarias aritméticas
         if (expresion instanceof Negacion negacion) {
             String operando = generarExpresion(negacion.expresion);
             String temporal = tabla.nuevoTemporal();
@@ -360,22 +303,11 @@ public final class GeneradorCuadruplos {
         return "?";
     }
 
-    // =============================================================
-    //  CONDICIONES
-    // =============================================================
-
-    /**
-     * Traduce una condicion y devuelve el temporal booleano que la representa.
-     *
-     * <p>Las comparaciones dejan {@code 1} o {@code 0} en su temporal, que es
-     * lo que consume {@code JT}. {@code Y}, {@code O} y {@code NO} se emiten
-     * como operadores propios: las expresiones del lenguaje no tienen efectos
-     * laterales, asi que evaluar los dos lados siempre da el mismo resultado
-     * que un cortocircuito.
-     */
+    /** Traduce recursivamente una {@link Condicion} booleana o relacional y devuelve su temporal. */
     private String generarCondicion(Condicion condicion) {
         if (condicion == null) return null;
 
+        // Emite comparaciones relacionales y conectores booleanos (AND, OR, NOT)
         if (condicion instanceof Comparacion comparacion) {
             String izquierda = generarExpresion(comparacion.izquierda);
             String derecha = generarExpresion(comparacion.derecha);
@@ -401,38 +333,13 @@ public final class GeneradorCuadruplos {
         return "?";
     }
 
-    // =============================================================
-    //  REGLAS
-    // =============================================================
-
-    /**
-     * Emite una regla.
-     *
-     * <p>Sin rama {@code sino}:
-     *
-     * <pre>
-     *   (JT, t, -, L1)        si se cumple, salta a la asignacion
-     *   (GOTO, -, -, L2)      si no, pasa a la regla siguiente
-     *   (LABEL, -, -, L1)
-     *   (=, ESTADO, -, estado)
-     *   (GOTO, -, -, FIN)     ya disparo: las demas no se evaluan
-     *   (LABEL, -, -, L2)
-     * </pre>
-     *
-     * <p>Con rama {@code sino}, la etiqueta {@code L2} lleva a la asignacion
-     * del estado alternativo y la ejecucion continua con la regla siguiente:
-     * un {@code sino} no es una regla cumplida, asi que no cierra la cadena.
-     * Si una regla posterior dispara, su estado manda; si ninguna lo hace,
-     * queda el {@code sino} global (que por eso se emite despues de todas las
-     * reglas). La rama verdadera si salta a {@code FIN}, porque ahi si gano
-     * una regla y las siguientes no deben evaluarse.
-     */
+    /** Emite una regla de nivel superior: la rama verdadera asigna estado y salta a {@code FIN}. */
     private void generarRegla(Regla regla) {
         String condicion = generarCondicion(regla.condicion);
         String etiquetaVerdadera = tabla.nuevaEtiqueta();
-
         tabla.emitir("JT", condicion, null, etiquetaVerdadera, regla.linea);
 
+        // Emite el salto a la rama falsa/siguiente y el bloque ganador hacia FIN
         if (regla.tieneRamaSino()) {
             String etiquetaFalsa = tabla.nuevaEtiqueta();
             tabla.emitir("GOTO", null, null, etiquetaFalsa, regla.linea);
@@ -457,11 +364,7 @@ public final class GeneradorCuadruplos {
         }
     }
 
-    // =============================================================
-    //  AUXILIARES
-    // =============================================================
-
-    /** Literales sin el {@code .0} que sobra cuando el valor es entero. */
+    /** Formatea un literal numérico como entero si no tiene parte decimal. */
     private static String literal(double valor) {
         if (!Double.isInfinite(valor) && !Double.isNaN(valor)
                 && valor == Math.rint(valor)) {
@@ -470,13 +373,7 @@ public final class GeneradorCuadruplos {
         return String.valueOf(valor);
     }
 
-    /**
-     * Literales de estado siempre en mayusculas.
-     *
-     * <p>El parser guarda el estado inicial y los literales en minusculas pero
-     * deja {@code regla.estado} como se escribio, asi que sin normalizar la
-     * tabla mezclaria {@code normal} con {@code PICO} en la misma columna.
-     */
+    /** Normaliza el nombre de un estado a mayúsculas. */
     private static String estado(String valor) {
         return valor == null ? null : valor.toUpperCase(Locale.ROOT);
     }

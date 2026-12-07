@@ -3,26 +3,15 @@ package timotomata.parser.ast;
 import java.util.List;
 
 /**
- * Recorrido compartido de las expresiones numéricas.
- *
- * <p>Las expresiones son un árbol sin método común para saber qué nombres
- * contienen: hay cinco subclases de {@link Expresion} y cada una conoce cómo
- * seguir bajando. El recorrido estaba duplicado entre el parser (para marcar
- * usos) y el analizador semántico (para verificarlos), y los dos podían
- * dejar de ver la misma variable.
- *
- * <p>Este es el único lugar donde se recorre un árbol de expresiones.
+ * Utilidad para recolectar los identificadores referenciados en un árbol de {@link Expresion}.
+ * Usada por los nodos {@link Condicion} y por {@code AnalizadorSemantico}.
  */
 public final class Expressiones {
 
+    /** Constructor privado para evitar instanciación de esta clase utilitaria. */
     private Expressiones() { }
 
-    /**
-     * Agrega a {@code acc} las variables de {@code e}, sin repetir.
-     *
-     * @param e   expresión a recorrer; {@code null} se ignora
-     * @param acc acumulador, que se modifica en el sitio
-     */
+    /** Agrega a {@code acc} las variables de {@code e} sin repetir (ignora {@code null}). */
     public static void recoger(Expresion e, List<String> acc) {
         if (e == null) return;
         if (e instanceof Variable v) {

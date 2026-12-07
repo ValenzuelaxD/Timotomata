@@ -20,9 +20,9 @@ import javafx.stage.Window;
 import timotomata.parser.NodoDerivacion;
 
 /**
- * Panel que dibuja el árbol de derivación sintáctica de forma gráfica.
- * Los nodos sintéticos (CONDICION_SIG, EXPRESION_SIG, TERMINO_SIG,
- * LISTA_PARAMS, PARAM) se colapsan automáticamente promoviendo sus hijos.
+ * Ventana gráfica para visualizar el árbol de derivación ({@link NodoDerivacion})
+ * generado por el parser, colapsando nodos sintéticos. Invocada desde
+ * {@link AppController} y decorada con {@link Iconos}.
  */
 public class PanelDerivacion {
 
@@ -38,6 +38,7 @@ public class PanelDerivacion {
     private static final double MIN_CANVAS_H = 260;
     private static final double ESPACIO_V_HOJA = 16;
 
+    // Raíz del árbol copiado y mapa de coordenadas por nodo.
     private final NodoDerivacion raiz;
     private final Map<NodoDerivacion, Point2D> posiciones;
 
@@ -55,20 +56,18 @@ public class PanelDerivacion {
     private static final Color BORDE_PROGRAMA = Color.web("#f9e2af");
     private static final Color TEXTO_PROGRAMA = Color.web("#f9e2af");
 
+    /** Crea el panel clonando el árbol {@link NodoDerivacion} sin nodos sintéticos. */
     public PanelDerivacion(NodoDerivacion raizOriginal) {
         this.raiz = copiarSinSinteticos(raizOriginal);
         this.posiciones = new HashMap<>();
     }
 
-    /**
-     * Crea una copia del árbol colapsando los nodos sintéticos
-     * (CONDICION_SIG, EXPRESION_SIG, TERMINO_SIG, LISTA_PARAMS, PARAM)
-     * sin mutar el árbol original del parser.
-     */
+    /** Clona el árbol promoviendo los hijos de los nodos sintéticos sin mutar el original. */
     public static NodoDerivacion copiarSinSinteticos(NodoDerivacion nodo) {
         if (nodo == null) return null;
         NodoDerivacion copia = new NodoDerivacion(nodo.valor);
         copia.sintetico = nodo.sintetico;
+        // Clona recursivamente los hijos y promueve los descendientes de nodos sintéticos.
         for (NodoDerivacion hijo : nodo.hijos) {
             NodoDerivacion hijoCopia = copiarSinSinteticos(hijo);
             if (hijoCopia == null) continue;
@@ -86,11 +85,9 @@ public class PanelDerivacion {
         mostrarEnVentana(null);
     }
 
-    /**
-     * Abre una ventana modal asociada a la ventana principal mostrando
-     * el árbol de derivación, con soporte de paneo y zoom (Ctrl + rueda o +/-/0).
-     */
+    /** Abre una ventana modal asociada a {@code owner} con paneo y zoom (Ctrl + rueda o +/-/0). */
     public void mostrarEnVentana(Window owner) {
+        // Calcula dimensiones del lienzo, posiciones de los nodos y prepara el Pane.
         double ancho = calcularAncho(raiz);
         double totalW = Math.max(ancho + PADDING_LATERAL * 2, MIN_CANVAS_W);
         double totalH = Math.max(calcularAltura(raiz) + PADDING_SUPERIOR * 2, MIN_CANVAS_H);
@@ -98,12 +95,11 @@ public class PanelDerivacion {
         posiciones.clear();
         calcularPosiciones(raiz, totalW / 2.0, PADDING_SUPERIOR);
 
-        // ─── Construir el árbol con nodos del scene graph ───
         Pane pane = new Pane();
         pane.setPrefSize(totalW, totalH);
         pane.setStyle("-fx-background-color: #1e1e2e;");
 
-        // 1. Líneas entre nodos (detrás de las cápsulas)
+        // Dibuja las aristas detrás de las cápsulas.
         for (Map.Entry<NodoDerivacion, Point2D> entry : posiciones.entrySet()) {
             NodoDerivacion nodo = entry.getKey();
             Point2D p = entry.getValue();
@@ -121,7 +117,7 @@ public class PanelDerivacion {
             }
         }
 
-        // 2. Cápsulas + texto por cada nodo (altura constante para no solapar niveles)
+        // Dibuja la sombra, cápsula y etiqueta de cada nodo.
         for (Map.Entry<NodoDerivacion, Point2D> entry : posiciones.entrySet()) {
             NodoDerivacion nodo = entry.getKey();
             Point2D p = entry.getValue();
@@ -129,6 +125,7 @@ public class PanelDerivacion {
             boolean esTerminal = nodo.hijos.isEmpty();
             boolean esRaiz = nodo == raiz;
 
+            // Selecciona paleta y tamaño de fuente según el tipo de nodo.
             Color colorFondo, colorBorde, colorTexto;
             double fontSize;
 
@@ -137,7 +134,8 @@ public class PanelDerivacion {
                 colorBorde = BORDE_PROGRAMA;
                 colorTexto = TEXTO_PROGRAMA;
                 fontSize = 13;
-            } else if (esTerminal) {
+            }
+            else if (esTerminal) {
                 colorFondo = CIRCULO_HOJA;
                 colorBorde = BORDE_HOJA;
                 colorTexto = TEXTO_HOJA;
@@ -149,10 +147,9 @@ public class PanelDerivacion {
                 fontSize = 11.5;
             }
 
-            // Para terminales: mostrar solo el lexema (extraer de "TIPO(lexema)")
+            // Mide la etiqueta (solo lexema en terminales) y calcula las dimensiones de la cápsula.
             String textoMostrar = esTerminal ? extraerLexema(nodo.valor) : nodo.valor;
 
-            // Texto medido antes de crear la cápsula para ajustar el ancho exacto
             Text text = new Text(textoMostrar);
             text.setFill(colorTexto);
             text.setFont(Font.font("Consolas", fontSize));
@@ -165,14 +162,13 @@ public class PanelDerivacion {
             double xIzq = p.getX() - anchoNodo / 2.0;
             double ySup = p.getY() - RADIO_V;
 
-            // Sombra sutil del nodo en el lienzo
+            // Renderiza sombra, cápsula redondeada y texto centrado.
             Rectangle sombra = new Rectangle(xIzq + 2, ySup + 3, anchoNodo, ALTO_NODO);
             sombra.setArcWidth(ALTO_NODO);
             sombra.setArcHeight(ALTO_NODO);
             sombra.setFill(Color.web("#11111b88"));
             pane.getChildren().add(sombra);
 
-            // Cápsula del nodo
             Rectangle capsula = new Rectangle(xIzq, ySup, anchoNodo, ALTO_NODO);
             capsula.setArcWidth(ALTO_NODO);
             capsula.setArcHeight(ALTO_NODO);
@@ -186,9 +182,9 @@ public class PanelDerivacion {
             pane.getChildren().add(text);
         }
 
+        // Envuelve el lienzo en un ScrollPane con paneo y zoom por Ctrl + rueda.
         Group zoomGroup = new Group(pane);
 
-        // ─── ScrollPane con el árbol como contenido ───
         ScrollPane scroll = new ScrollPane(zoomGroup);
         scroll.setStyle("-fx-background: #1e1e2e; -fx-background-color: #1e1e2e;");
         scroll.setPannable(true);
@@ -210,6 +206,7 @@ public class PanelDerivacion {
             }
         });
 
+        // Crea la escena y configura la ventana modal con estilos e iconos.
         Scene scene = new Scene(scroll, 960, 680);
         scene.setFill(COLOR_FONDO);
 
@@ -226,17 +223,21 @@ public class PanelDerivacion {
         stage.setScene(scene);
         stage.centerOnScreen();
 
+        // Atajos de teclado (Escape para cerrar, +/-/0 para zoom) y centrado inicial.
         scene.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.ESCAPE) {
                 stage.close();
-            } else if (e.getCode() == KeyCode.PLUS || e.getCode() == KeyCode.EQUALS
+            }
+            else if (e.getCode() == KeyCode.PLUS || e.getCode() == KeyCode.EQUALS
                     || e.getCode() == KeyCode.ADD) {
                 escala[0] = Math.min(2.5, escala[0] * 1.15);
                 aplicarZoom.run();
-            } else if (e.getCode() == KeyCode.MINUS || e.getCode() == KeyCode.SUBTRACT) {
+            }
+            else if (e.getCode() == KeyCode.MINUS || e.getCode() == KeyCode.SUBTRACT) {
                 escala[0] = Math.max(0.25, escala[0] / 1.15);
                 aplicarZoom.run();
-            } else if (e.getCode() == KeyCode.DIGIT0 || e.getCode() == KeyCode.NUMPAD0) {
+            }
+            else if (e.getCode() == KeyCode.DIGIT0 || e.getCode() == KeyCode.NUMPAD0) {
                 escala[0] = 1.0;
                 aplicarZoom.run();
             }
@@ -254,16 +255,16 @@ public class PanelDerivacion {
         stage.show();
     }
 
-    // =============================================================
-    //  CÁLCULO DE POSICIONES
-    // =============================================================
+    // ─── Cálculo de posiciones ───
 
+    /** Calcula recursivamente el ancho total requerido por un subárbol de {@link NodoDerivacion}. */
     private double calcularAncho(NodoDerivacion nodo) {
         String texto = nodo.hijos.isEmpty() ? extraerLexema(nodo.valor) : nodo.valor;
         double anchoPropio = Math.max(ANCHO_MIN_NODO, estimarAnchoTexto(texto) + 18);
         if (nodo.hijos.isEmpty()) {
             return anchoPropio;
         }
+        // Acumula el ancho de los subárboles hijos con su separación horizontal.
         double total = 0;
         for (NodoDerivacion hijo : nodo.hijos) {
             total += calcularAncho(hijo);
@@ -272,10 +273,12 @@ public class PanelDerivacion {
         return Math.max(total, anchoPropio);
     }
 
+    /** Calcula recursivamente la altura total requerida por un subárbol de {@link NodoDerivacion}. */
     private double calcularAltura(NodoDerivacion nodo) {
         if (nodo.hijos.isEmpty()) {
             return ALTO_NODO + 12;
         }
+        // Calcula la altura máxima entre hijos y añade espacio extra si hay terminales.
         double maxAltura = 0;
         boolean tieneHijosTerminales = false;
         for (NodoDerivacion hijo : nodo.hijos) {
@@ -287,6 +290,7 @@ public class PanelDerivacion {
         return maxAltura + ESPACIO_V + (tieneHijosTerminales ? ESPACIO_V_HOJA : 0);
     }
 
+    /** Asigna coordenadas 2D a cada {@link NodoDerivacion} centrando sus hijos bajo el padre. */
     private double calcularPosiciones(NodoDerivacion nodo, double x, double y) {
         posiciones.put(nodo, new Point2D(x, y));
 
@@ -294,6 +298,7 @@ public class PanelDerivacion {
             return x;
         }
 
+        // Calcula el ancho total requerido por los subárboles hijos.
         double anchoTotal = 0;
         List<Double> anchos = new ArrayList<>();
         for (NodoDerivacion hijo : nodo.hijos) {
@@ -303,6 +308,7 @@ public class PanelDerivacion {
         }
         anchoTotal += (nodo.hijos.size() - 1) * ESPACIO_H;
 
+        // Amplía la separación vertical si existe al menos un hijo terminal.
         boolean tieneHijosTerminales = false;
         for (NodoDerivacion hijo : nodo.hijos) {
             if (hijo.hijos.isEmpty()) {
@@ -312,6 +318,7 @@ public class PanelDerivacion {
         }
         double espacioV = ESPACIO_V + (tieneHijosTerminales ? ESPACIO_V_HOJA : 0);
 
+        // Posiciona recursivamente cada hijo centrado bajo el padre.
         double startX = x - anchoTotal / 2.0;
         for (int i = 0; i < nodo.hijos.size(); i++) {
             double w = anchos.get(i);
@@ -323,11 +330,13 @@ public class PanelDerivacion {
         return x;
     }
 
+    /** Estima el ancho en píxeles de una etiqueta en fuente monoespaciada. */
     private double estimarAnchoTexto(String texto) {
         if (texto == null) return 20;
         return texto.length() * 7.6;
     }
 
+    /** Extrae el lexema interno de un nodo terminal con formato {@code TIPO(lexema)}. */
     private static String extraerLexema(String valor) {
         if (valor == null) return "";
         int idx = valor.indexOf('(');

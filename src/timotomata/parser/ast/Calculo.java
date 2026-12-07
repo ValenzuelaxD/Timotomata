@@ -6,78 +6,49 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Sentencia {@code calcular(OPERACION | EXPRESION , destino);}
- *
- * <p>El canal de entrada <b>no</b> es el primer argumento: es el parámetro
- * {@code CON=} de la operación. Antes lo era, y el resultado era que
- * {@code calcular(v, v * 2, x)} tenía que repetir {@code v} dos veces, y que
- * {@code calcular(w, v * 2, x)} con {@code w} equivocado se aceptaba en
- * silencio: la expresión mandaba y la cabecera no se usaba para nada.
- *
- * <p>No era solo una molestia sintáctica. Mantener ambas formas a la vez —con
- * y sin cabecera— hace que {@code calcular(v, ...)} empiece igual en las dos,
- * y una tabla LL(1) no puede decidir con un token. Al meter el canal dentro de
- * la operación, las dos familias arrancan con tokens distintos: una palabra
- * reservada, o el inicio de una expresión.
- *
- * <h2>Las dos formas</h2>
- * <pre>
- *   calcular(PROMEDIO(CON=voltaje, VENTANA=20), voltaje_prom);   // operación
- *   calcular(voltaje * 2, voltaje_x2);                           // expresión
- * </pre>
- *
- * <p>El destino es obligatorio en las dos: {@code calcular} siempre escribe en
- * algún sitio, y ese sitio queda declarado por la propia sentencia.
+ * Sentencia AST {@code calcular(OPERACION | EXPRESION, destino);} que declara y calcula una señal derivada.
+ * Producida por {@link timotomata.parser.Parser} y consumida por {@code AnalizadorSemantico},
+ * {@code GeneradorCuadruplos} y {@code AppController}.
  */
 public class Calculo implements Sentencia {
 
-    /**
-     * Nombre de la señal donde se escribe el resultado. Siempre informado: es
-     * el segundo argumento de la sentencia.
-     */
+    // Señal destino, operación o expresión, parámetros y línea de origen.
     public String destino;
-
-    /** Operación nombrada; {@code null} si el cálculo usa una expresión. */
     public String operacion;
-
-    /** Expresión de transformación; {@code null} si se usa una operación. */
     public Expresion expresion;
-
     public List<Parametro> parametros = new ArrayList<>();
-
     public int linea = 0;
 
+    /** Devuelve la línea fuente donde inicia la sentencia {@code calcular}. */
     @Override
     public int linea() {
         return linea;
     }
 
+    /** Crea un nodo {@link Calculo} vacío para ser poblado por {@link timotomata.parser.Parser}. */
     public Calculo() { }
 
+    /** Crea un nodo {@link Calculo} con la operación indicada. */
     public Calculo(String operacion) {
         this.operacion = operacion;
     }
 
-    /** Nombre por el que el resultado queda disponible. */
+    /** Devuelve el nombre de la señal de destino producida por este cálculo. */
     public String resultado() {
         return destino;
     }
 
-    /** {@code true} si la transformación es una operación nombrada. */
+    /** Indica si este cálculo invoca una operación predefinida (seno, promedio, etc.). */
     public boolean esOperacion() {
         return operacion != null;
     }
 
-    /** {@code true} si la transformación es una expresión arbitraria. */
+    /** Indica si este cálculo evalúa una {@link Expresion} aritmética libre. */
     public boolean esExpresion() {
         return expresion != null;
     }
 
-    // =============================================================
-    //  CANALES DE ENTRADA
-    // =============================================================
-
-    /** Los canales nombrados con {@code CON=}, en el orden en que aparecen. */
+    /** Canales nombrados con {@code CON=}, en orden de aparición. */
     public List<String> canales() {
         List<String> r = new ArrayList<>();
         for (Parametro p : parametros) {
@@ -86,41 +57,18 @@ public class Calculo implements Sentencia {
         return r;
     }
 
-    /**
-     * Primer canal de entrada, o {@code null}.
-     *
-     * <p>Es el que aporta la magnitud física al destino. Las operaciones con
-     * una sola entrada —{@code PROMEDIO}, {@code MAXIMO}— tienen exactamente
-     * uno; {@code SUMA} puede tener varios y se verifican entre sí; los
-     * generadores no tienen ninguno.
-     */
+    /** Primer canal de entrada ({@code CON=}), o {@code null} si no aplica. */
     public String canal() {
         List<String> c = canales();
         return c.isEmpty() ? null : c.get(0);
     }
 
+    /** Comprueba si un {@link Parametro} corresponde al canal de entrada {@code con}. */
     private static boolean esCon(Parametro p) {
         return p.nombre != null && p.nombre.equalsIgnoreCase("con") && p.valor != null;
     }
 
-    // =============================================================
-    //  DEPENDENCIAS DE DATOS
-    // =============================================================
-
-    /**
-     * Nombres de los que este cálculo lee su valor.
-     *
-     * <p>Es la arista del grafo de flujo de datos, y depende de la firma de
-     * cada transformación:
-     *
-     * <ul>
-     *   <li><b>Expresión</b> — las variables que aparecen en ella.</li>
-     *   <li><b>PROMEDIO, MAXIMO</b> — su {@code CON=}.</li>
-     *   <li><b>SUMA</b> — sus {@code CON=}, que es su firma.</li>
-     *   <li><b>SENO, COSENO, CUADRADA</b> — nada. Un generador produce su
-     *       valor a partir del reloj, no de un canal.</li>
-     * </ul>
-     */
+    /** Símbolos de los que depende este cálculo (variables de expresión o canales {@code CON=}; vacío para generadores). */
     public Set<String> origenes() {
         Set<String> r = new LinkedHashSet<>();
         if (esExpresion()) {
@@ -135,6 +83,7 @@ public class Calculo implements Sentencia {
         return r;
     }
 
+    /** Recolecta recursivamente los nombres de {@link Variable} usados en una {@link Expresion}. */
     private static void recorrerVariables(Expresion e, Set<String> acc) {
         if (e instanceof Variable v) {
             acc.add(v.nombre);
@@ -148,26 +97,27 @@ public class Calculo implements Sentencia {
         }
     }
 
-    // =============================================================
-    //  MEMORIA REQUERIDA
-    // =============================================================
-
-    /** Cuánta memoria necesita este cálculo, y de qué tipo. */
+    /**
+     * Requerimientos de memoria en tiempo de ejecución de un {@link Calculo}
+     * (buffer circular de muestras o acumulador de fase), usados en generación de código y validación semántica.
+     */
     public static class Memoria {
-        /** Tamaño del buffer circular, o 0 si no necesita historial. */
+        // Tamaño del buffer circular en muestras e indicador de acumulador de fase.
         public final int muestras;
-        /** {@code true} si necesita una fase acumulada (generadores de onda). */
         public final boolean fase;
 
+        /** Crea la descripción de memoria con tamaño de buffer de muestras e indicador de fase. */
         Memoria(int muestras, boolean fase) {
             this.muestras = muestras;
             this.fase = fase;
         }
 
+        /** Indica si la operación requiere un buffer circular de muestras previas. */
         public boolean historico() {
             return muestras > 0;
         }
 
+        /** Describe en texto el tipo de memoria requerida por el cálculo. */
         @Override
         public String toString() {
             if (historico()) return "buffer circular de " + muestras + " muestras";
@@ -176,20 +126,11 @@ public class Calculo implements Sentencia {
         }
     }
 
-    /**
-     * Memoria que el código objeto tiene que reservar para este cálculo.
-     *
-     * <p>Es el contrato con el generador de código: {@code PROMEDIO} y
-     * {@code MAXIMO} necesitan un buffer circular de {@code VENTANA} muestras
-     * más un índice; los generadores de onda necesitan la fase acumulada; el
-     * resto no necesita estado.
-     *
-     * <p>Que la operación exija memoria es la razón de ser de la regla
-     * semántica que valida {@code VENTANA} contra el mínimo físico del tipo.
-     */
+    /** Memoria que requiere este cálculo: buffer circular ({@code VENTANA}) o fase acumulada. */
     public Memoria memoria() {
         if (esExpresion()) return new Memoria(0, false);
         if (operacion == null) return new Memoria(0, false);
+        // Calcula el tamaño del buffer de ventana o activa el acumulador de fase según la operación
         switch (operacion.toLowerCase()) {
             case "promedio":
             case "maximo": {
@@ -214,6 +155,7 @@ public class Calculo implements Sentencia {
         }
     }
 
+    /** Devuelve la representación textual de la sentencia {@code calcular(...)}. */
     @Override
     public String toString() {
         StringBuilder sb = new StringBuilder();

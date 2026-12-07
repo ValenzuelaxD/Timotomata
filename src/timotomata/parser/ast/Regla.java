@@ -1,37 +1,39 @@
 package timotomata.parser.ast;
 
 /**
- * Sentencia {@code si CONDICION entonces estado = X;}
- *
- * <p>La condición es un árbol de {@link Condicion}, no una {@link Expresion}:
- * una expresión numérica no puede ser verdadera o falsa.
+ * Sentencia AST para una regla corta {@code si CONDICION entonces estado = X [sino estado = Y];}.
+ * Producida por {@link timotomata.parser.Parser} y consumida por {@code AnalizadorSemantico}, {@code GeneradorCuadruplos} y {@code AppController}.
  */
 public class Regla implements Sentencia {
 
+    // Condición principal, estado destino y línea fuente de la regla.
     public Condicion condicion;
     public String estado;
     public int linea;
 
-    /** Rama {@code sino} de esta regla concreta, o {@code null}. */
+    // Condición y estado destino de la rama alternativa opcional sino.
     public Condicion ramaSino;
     public String estadoSino;
 
+    /** Crea una regla corta con su {@link Condicion} y estado destino. */
     public Regla(Condicion condicion, String estado) {
         this.condicion = condicion;
         this.estado = estado;
     }
 
+    /** Crea una regla corta con su {@link Condicion}, estado destino y línea fuente. */
     public Regla(Condicion condicion, String estado, int linea) {
         this.condicion = condicion;
         this.estado = estado;
         this.linea = linea;
     }
 
-    /** {@code true} si la regla declara su propia rama {@code sino}. */
+    /** Indica si la regla define una rama alternativa {@code sino}. */
     public boolean tieneRamaSino() {
         return ramaSino != null;
     }
 
+    /** Devuelve la línea fuente donde inicia la regla. */
     @Override
     public int linea() {
         return linea;

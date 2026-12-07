@@ -3,58 +3,20 @@ package timotomata.semantic;
 import java.util.Locale;
 
 /**
- * TIPO DE SENSOR — ficha técnica declarada en el lenguaje.
- * =====================================================
- *
- * El lenguaje declara el tipo en la sentencia de declaración:
- *
- *     sensor voltaje : ELECTRICO;
- *
- * Antes esta información no existía: el analizador semántico adivinaba la
- * unidad a partir del lexema del identificador (ver {@code Magnitud}, que
- * esta clase reemplaza). Adivinar por nombre es frágil —un sensor llamado
- * {@code v1} no se clasifica, y las reglas dependent de tipo se saltaban en
- * silencio—, mientras que declarar hace la verificación siempre correcta y
- * le da al generador de código el tipo real de cada canal.
- *
- * <p>Cada constante es la ficha canónica del tipo. Los valores proceden de la
- * física del transductor, no son arbitrarios:
- *
- * <ul>
- *   <li><b>frecuenciaMuestreo</b>: cuántos muestras por segundo puede tomar el
- *       transductor. Marca el período mínimo observable.</li>
- *   <li><b>bandaMaxima</b>: frecuencia máxima que el sensor puede faithfully
- *       seguir (límite de anchura de banda). Todo {@code FRECUENCIA=} por
- *       encima de este valor es físicamente imposible de observar.</li>
- *   <li><b>ventanaMinima</b>: cantidad mínima de muestras que exige
- *       {@code PROMEDIO()} para tener sentido físico. Un sensor térmico no
- *       "promedia" 3 muestras tomadas cada 10 segundos.</li>
- * </ul>
- *
- * El conjunto es <b>cerrado</b>: agregar un tipo obliga a tocar el generador
- * de código, que despacha sobre este enum. Eso es intencional — un tipo
- * abierto no se puede usar para generar código.
+ * Ficha técnica de los tipos físicos de sensor declarables en Timotomata (unidad, rango, muestreo, banda y ventana mínima).
+ * Asociado a cada {@link timotomata.simbolos.Simbolo} durante el parseo y consultado por {@link AnalizadorSemantico} y el generador de código.
  */
 public enum TipoSensor {
 
-    /** Tensión, corriente, potencia, resistencia. Red fundamental 50/60 Hz. */
+    // Constantes de tipos físicos de sensor con su ficha técnica.
     ELECTRICO("V", 0.0, 250.0, 100.0, 50.0, 5),
-
-    /** Temperatura. Transductor con constante de tiempo de segundos. */
     TERMICO("°C", -40.0, 125.0, 0.1, 0.05, 20),
-
-    /** Iluminación ambiental. Transductor rápido, rango muy amplio. */
     LUMINICO("lux", 0.0, 10000.0, 10.0, 5.0, 3),
-
-    /** Vibración, velocidad, RPM. Exige muestreo en kHz por el criterio de Nyquist. */
     MECANICO("mm/s", 0.0, 50.0, 2000.0, 1000.0, 3),
-
-    /** pH, humedad, concentración, gases. Lectura muy lenta (10-30 s). */
     QUIMICO("pH", 0.0, 14.0, 0.01, 0.005, 50),
-
-    /** Presión, caudal, nivel. */
     HIDRAULICO("bar", 0.0, 400.0, 1.0, 0.5, 10);
 
+    // Propiedades físicas y de muestreo del sensor.
     private final String unidad;
     private final double rangoMin;
     private final double rangoMax;
@@ -62,6 +24,7 @@ public enum TipoSensor {
     private final double bandaMaxima;
     private final int ventanaMinima;
 
+    /** Inicializa la ficha técnica de un tipo físico de sensor. */
     TipoSensor(String unidad, double rangoMin, double rangoMax,
                double frecuenciaMuestreo, double bandaMaxima, int ventanaMinima) {
         this.unidad = unidad;
@@ -72,84 +35,57 @@ public enum TipoSensor {
         this.ventanaMinima = ventanaMinima;
     }
 
-    // =============================================================
-    //  ACCESORES DE LA FICHA
-    // =============================================================
-
-    /** Unidad canónica del tipo (V, °C, lux, mm/s, pH, bar). */
+    /** Devuelve la unidad física de medición del sensor. */
     public String unidad() {
         return unidad;
     }
 
+    /** Devuelve el límite inferior del rango representable del sensor. */
     public double rangoMin() {
         return rangoMin;
     }
 
+    /** Devuelve el límite superior del rango representable del sensor. */
     public double rangoMax() {
         return rangoMax;
     }
 
-    /** Muestras por segundo que admite el transductor. */
+    /** Devuelve la frecuencia nominal de muestreo del transductor en Hz. */
     public double frecuenciaMuestreo() {
         return frecuenciaMuestreo;
     }
 
-    /** Frecuencia máxima observable (Hz). Límite superior de {@code FRECUENCIA=}. */
+    /** Devuelve la frecuencia máxima observable por el transductor en Hz. */
     public double bandaMaxima() {
         return bandaMaxima;
     }
 
-    /** Muestras mínimas que exige {@code PROMEDIO()} en este tipo. */
+    /** Devuelve el tamaño mínimo de ventana en muestras requerido por el sensor. */
     public int ventanaMinima() {
         return ventanaMinima;
     }
 
-    /** Periodo de muestreo en segundos: duración de una muestra. */
+    /** Calcula el periodo nominal de muestreo en segundos. */
     public double periodoMuestreo() {
         return 1.0 / frecuenciaMuestreo;
     }
 
-    /** Etiqueta en mayúsculas, como aparece en el programa fuente. */
+    /** Devuelve el nombre del tipo de sensor en mayúsculas. */
     public String etiqueta() {
         return name().toUpperCase(Locale.ROOT);
     }
 
-    // =============================================================
-    //  VERIFICACIONES SOBRE LA FICHA
-    // =============================================================
-
-    /**
-     * Verifica que una frecuencia de operación sea observable por el sensor.
-     *
-     * <p>Una señal por encima de la banda del transductor no se puede medir:
-     * el muestreo la destruiría por aliasing. Se usa para
-     * {@code SENO}/{@code COSENO}/{@code CUADRADA}, que declaran
-     * {@code FRECUENCIA=} en hercios.
-     *
-     * @return {@code true} si la frecuencia es físicamente observable
-     */
+    /** Devuelve {@code true} si la frecuencia (Hz) es positiva y está dentro de la banda del sensor. */
     public boolean frecuenciaObservable(double frecuenciaHz) {
         return frecuenciaHz > 0 && frecuenciaHz <= bandaMaxima;
     }
 
-    /** Rango representable por el transductor. */
+    /** Indica si el valor dado está dentro del rango físico {@code [rangoMin, rangoMax]}. */
     public boolean enRango(double valor) {
         return valor >= rangoMin && valor <= rangoMax;
     }
 
-    // =============================================================
-    //  CONVERSIÓN DESDE EL LENGUAJE
-    // =============================================================
-
-    /**
-     * Resuelve el lexema de una palabra reservada de tipo a su constante.
-     *
-     * <p>Ya no se deduce del nombre del sensor: el tipo viaja explícito en el
-     * token, así que la correspondencia es exacta y no admite falsos
-     * positivos ni negativos.
-     *
-     * @return el tipo, o {@code null} si el lexema no es un tipo válido
-     */
+    /** Resuelve un lexema de tipo de sensor a su constante, o {@code null} si no es válido. */
     public static TipoSensor deLexema(String lexema) {
         if (lexema == null) return null;
         try {
@@ -159,7 +95,7 @@ public enum TipoSensor {
         }
     }
 
-    /** Nombres aceptados tras {@code :} en la declaración de un sensor. */
+    /** Devuelve todos los nombres de tipos de sensor separados por comas. */
     public static String listaNombres() {
         StringBuilder sb = new StringBuilder();
         for (TipoSensor t : values()) {

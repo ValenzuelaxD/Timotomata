@@ -18,22 +18,14 @@ import timotomata.parser.ast.Sensor;
 import timotomata.simbolos.Simbolo;
 
 /**
- * Generador de código objeto en ensamblador x86 de 32 bits compatible con
- * <b>SASM (NASM)</b> a partir de la tabla de cuádruplos optimizada.
- *
- * <p>El archivo {@code .asm} generado es autocontenido y opera en una consola
- * interactiva dedicada de Windows ({@code AllocConsole} + {@code CONIN$/CONOUT$}
- * y colores Win32 con {@code SetConsoleTextAttribute}):
- * <ul>
- *   <li>Si hay sensores declarados, solicita sus valores en vivo.</li>
- *   <li>Ejecuta todos los cuádruplos optimizados en registros x86 de 32 bits.</li>
- *   <li>Imprime el {@code Estado final} y la tabla de actuadores/señales.</li>
- *   <li>Dibuja gráficas ASCII (ondas 2D de 9x64 o barras de telemetría).</li>
- *   <li>Espera {@code ENTER} antes de cerrar la consola.</li>
- * </ul>
+ * Generador de código objeto en ensamblador x86 de 32 bits para SASM (NASM).
+ * Consume el AST {@link Programa} y la {@link TablaCuadruplos} optimizada por
+ * {@code OptimizadorCuadruplos} para emitir un archivo {@code .asm} autocontenido
+ * con consola interactiva Win32, lectura de sensores, tabla de resultados y gráficas ASCII.
  */
 public final class GeneradorCodigoObjeto {
 
+    // Constantes de estados, palabras reservadas NASM y paleta de colores Win32
     private static final Set<String> ESTADOS_LITERAL = Set.of(
         "NORMAL", "PICO", "CAIDA", "INESTABLE"
     );
@@ -57,21 +49,21 @@ public final class GeneradorCodigoObjeto {
         "cmain", "tabla_seno"
     );
 
-    // Colores Win32 para cada onda: Cyan, Verde, Rojo claro, Magenta, Amarillo
     private static final int[] COLORES_ONDA = { 0x0B, 0x0A, 0x0C, 0x0D, 0x0E };
 
+    // Estado interno de etiquetas únicas y sanitización de símbolos NASM
     private int contadorAbs = 0;
     private int contadorDiv = 0;
     private final Map<String, String> mapaSimbolos = new HashMap<>();
     private final Set<String> simbolosAsmUsados = new LinkedHashSet<>();
 
+    /** Metadatos de una onda (SENO, COSENO o CUADRADA) a graficar en consola. */
     private record OndaInfo(String destino, String tipoOp, int tipoId,
                             int amplitud, String freqTexto) {}
 
-    /**
-     * Genera el código objeto x86 32-bit listo para SASM (NASM).
-     */
+    /** Genera el código ensamblador x86 de 32 bits listo para SASM (NASM). */
     public String generar(Programa programa, TablaCuadruplos optimizada, String nombreArchivo) {
+        // Reinicia estado interno y analiza qué rutinas y símbolos siguen activos
         contadorAbs = 0;
         contadorDiv = 0;
         mapaSimbolos.clear();
@@ -89,6 +81,7 @@ public final class GeneradorCodigoObjeto {
             if (q.arg2 != null) usadosEnTabla.add(q.arg2);
         }
 
+        // Determina ondas, sensores, actuadores y señales activas para condicionar secciones
         List<OndaInfo> ondas = recolectarOndas(programa, usadosEnTabla);
         boolean tieneSensores = programa != null && !programa.sensoresDeclarados.isEmpty();
         boolean tieneActuadores = programa != null && !programa.actuadores.isEmpty();
@@ -107,7 +100,7 @@ public final class GeneradorCodigoObjeto {
         }
         boolean hayGraficas = !ondas.isEmpty() || tieneSensores || tieneActuadores || !senalesActivas.isEmpty();
 
-        // Encabezado
+        // Emite encabezado NASM, inclusión de io.inc y símbolos externos Win32/CRT
         sb.append("; ============================================================================\n");
         sb.append(";  CODIGO OBJETO (NASM x86 32-bit para SASM) - Compilador Timotomata\n");
         if (nombreArchivo != null && !nombreArchivo.isBlank()) {
@@ -135,7 +128,7 @@ public final class GeneradorCodigoObjeto {
         }
         sb.append("extern fclose\n\n");
 
-        // ─── Segmento de datos (.data) ───
+        // Emite constantes de estado, colores Win32 y registros globales en .data
         sb.append("section .data\n");
         sb.append("    ; Constantes de estado del sistema\n");
         sb.append("    NORMAL    equ 0\n");
@@ -166,6 +159,7 @@ public final class GeneradorCodigoObjeto {
             sb.append("    muestreo  dd 10      ; 0.01 s por defecto\n");
         }
 
+        // Declara variables en .data para sensores, actuadores y señales derivadas activas
         if (tieneSensores) {
             sb.append("\n    ; Sensores (canales de entrada)\n");
             for (Sensor s : programa.sensoresDeclarados) {
@@ -196,7 +190,7 @@ public final class GeneradorCodigoObjeto {
             }
         }
 
-        // Temporales y cualquier símbolo referenciado en la tabla optimizada aún no declarado
+        // Declara temporales de trabajo y símbolos referenciados aún no emitidos
         Set<String> temporales = new LinkedHashSet<>();
         for (Cuadruplo q : optimizada.cuadruplos()) {
             if (q.resultado != null && !esControl(q.op) && !declaradosEnData.contains(q.resultado)) {
@@ -217,17 +211,15 @@ public final class GeneradorCodigoObjeto {
             }
         }
 
-        // Datos de consola, tablas y gráficas ASCII
         emitirDatosConsolaYGraficas(sb, programa, ondas, senalesActivas, nombreArchivo,
             tieneSensores, tieneActuadores, hayGraficas);
 
-        // ─── Segmento de código (.text) ───
+        // Emite punto de entrada CMAIN: apertura de consola, lectura, cuerpo y cierre
         sb.append("\nsection .text\n");
         sb.append("    global CMAIN\n\n");
         sb.append("CMAIN:\n");
         sb.append("    PUSH EBX\n\n");
 
-        // 1. Abrir consola dedicada interactiva
         sb.append("    ; 1. Abrir consola interactiva dedicada\n");
         sb.append("    CALL rt_con_abrir\n");
         sb.append("    CMP dword [con_out_fp], 0\n");
@@ -235,26 +227,23 @@ public final class GeneradorCodigoObjeto {
         sb.append("    CMP dword [con_in_fp], 0\n");
         sb.append("    JE _CMAIN_ERR_CON\n\n");
 
-        // 2. Lectura interactiva de sensores (solo si existen)
         if (tieneSensores) {
             sb.append("    ; 2. Lectura interactiva de sensores\n");
             sb.append("    CALL rt_leer_sensores\n\n");
         }
 
-        // 3. Cuerpo compilado (traducción de cuádruplos optimizados)
         sb.append("    ; 3. Ejecucion de calculos y reglas\n");
         for (Cuadruplo q : optimizada.cuadruplos()) {
             emitirInstruccion(sb, q);
         }
 
-        // 4. Tabla de resultados y gráficas ASCII en consola
         sb.append("\n    ; 4. Tabla de resultados y graficas ASCII en consola\n");
         sb.append("    CALL rt_mostrar_resultados\n");
         if (hayGraficas) {
             sb.append("    CALL rt_mostrar_graficas\n");
         }
 
-        // 5. Pausa antes de cerrar consola
+        // Rutina de cierre seguro y liberación en caso de error al abrir consola
         sb.append("\n    ; 5. Esperar ENTER y cerrar consola\n");
         sb.append("    CALL rt_con_cerrar\n");
         sb.append("    JMP _CMAIN_FIN\n\n");
@@ -278,7 +267,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("    XOR EAX, EAX\n");
         sb.append("    RET\n");
 
-        // Subrutinas auxiliares
+        // Emite subrutinas auxiliares de consola, gráficas y señales
         emitirRutinasConsola(sb, programa, senalesActivas, tieneSensores, tieneActuadores);
         if (hayGraficas) {
             emitirRutinasGraficas(sb, programa, ondas, senalesActivas);
@@ -288,14 +277,12 @@ public final class GeneradorCodigoObjeto {
         return sb.toString();
     }
 
-    // =============================================================
-    //  DATOS DE CONSOLA, TABLAS Y GRÁFICAS ASCII
-    // =============================================================
-
+    /** Emite en {@code .data} las cadenas, tablas y recursos usados por la consola y las gráficas ASCII. */
     private void emitirDatosConsolaYGraficas(
             StringBuilder sb, Programa programa, List<OndaInfo> ondas,
             Set<String> senalesActivas, String nombreArchivo,
             boolean tieneSensores, boolean tieneActuadores, boolean hayGraficas) {
+        // Emite manejadores Win32, títulos, encabezados y etiquetas de estados
         String tituloDoc = (nombreArchivo == null || nombreArchivo.isBlank())
             ? "Timotomata" : nombreArchivo;
         String tituloLimpio = escaparComillas(tituloDoc).replace("%", "");
@@ -324,6 +311,8 @@ public final class GeneradorCodigoObjeto {
         sb.append("    con_est_pico   db \"PICO\", 10, 0\n");
         sb.append("    con_est_caida  db \"CAIDA\", 10, 0\n");
         sb.append("    con_est_ines   db \"INESTABLE\", 10, 0\n");
+
+        // Emite formatos de tabla y prompts alineados para sensores, actuadores y señales
         if (hayFilas) {
             sb.append("    con_tbl_sep    db \"+--------------------------+-------------+--------------+\", 10, 0\n");
             sb.append("    con_tbl_hdr    db \"| Variable                 | Tipo        |        Valor |\", 10, 0\n");
@@ -362,7 +351,7 @@ public final class GeneradorCodigoObjeto {
 
         if (!hayGraficas) return;
 
-        // Datos de gráficas ASCII
+        // Emite tablas y etiquetas para gráficas 2D de ondas o barras ASCII de telemetría
         if (!ondas.isEmpty()) {
             sb.append("\n    ; Datos para graficas 2D de ondas en consola (9 filas x 64 columnas)\n");
             sb.append("    con_sec_grf    db 10, \"[ GRAFICAS DE ONDAS ]\", 10, 0\n");
@@ -400,10 +389,7 @@ public final class GeneradorCodigoObjeto {
         }
     }
 
-    // =============================================================
-    //  SUBRUTINAS DE CONSOLA INTERACTIVA Y TABLA DE RESULTADOS
-    // =============================================================
-
+    /** Emite las subrutinas NASM de consola Win32: colores, apertura, lectura de sensores, resultados y cierre. */
     private void emitirRutinasConsola(
             StringBuilder sb, Programa programa, Set<String> senalesActivas,
             boolean tieneSensores, boolean tieneActuadores) {
@@ -459,7 +445,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("    POP EBP\n");
         sb.append("    RET\n\n");
 
-        // rt_leer_sensor + rt_leer_sensores (solo si el programa declara sensores)
+        // rt_leer_sensor y rt_leer_sensores (solo si el programa declara sensores)
         if (tieneSensores) {
             sb.append("rt_leer_sensor:\n");
             sb.append("    PUSH EBP\n");
@@ -504,7 +490,7 @@ public final class GeneradorCodigoObjeto {
             sb.append("    RET\n\n");
         }
 
-        // rt_mostrar_resultados: estado final coloreado + tabla alineada
+        // rt_mostrar_resultados: estado final coloreado y tabla de actuadores/señales
         sb.append("rt_mostrar_resultados:\n");
         sb.append("    PUSH EBP\n");
         sb.append("    MOV EBP, ESP\n");
@@ -584,6 +570,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("    RET\n");
     }
 
+    /** Emite las llamadas a {@code fprintf} para imprimir las filas de variables en la tabla de resultados. */
     private void emitirFilasTabla(
             StringBuilder sb, Iterable<String> vars,
             String color, String tipoSym, String prefijoNombre) {
@@ -600,13 +587,12 @@ public final class GeneradorCodigoObjeto {
         }
     }
 
-    // =============================================================
-    //  GRÁFICAS ASCII EN CONSOLA (ONDAS 2D O BARRAS)
-    // =============================================================
-
+    /** Extrae de los {@link Calculo} del {@link Programa} los metadatos {@link OndaInfo} de ondas activas. */
     private List<OndaInfo> recolectarOndas(Programa programa, Set<String> usadosEnTabla) {
         List<OndaInfo> ondas = new ArrayList<>();
         if (programa == null) return ondas;
+
+        // Filtra operaciones periódicas activas y extrae amplitud y frecuencia
         for (Calculo c : programa.todosLosCalculos()) {
             if (!c.esOperacion() || c.operacion == null) continue;
             String op = c.operacion.toUpperCase(Locale.ROOT);
@@ -628,6 +614,7 @@ public final class GeneradorCodigoObjeto {
         return ondas;
     }
 
+    /** Obtiene un parámetro numérico del {@link Calculo} o devuelve el valor por defecto. */
     private static double parseParamDouble(Calculo c, String nombre, double def) {
         for (Parametro p : c.parametros) {
             if (p.nombre != null && p.nombre.equalsIgnoreCase(nombre) && p.valor != null) {
@@ -639,6 +626,7 @@ public final class GeneradorCodigoObjeto {
         return def;
     }
 
+    /** Emite el despachador {@code rt_mostrar_graficas} y la subrutina de ondas o barras correspondiente. */
     private void emitirRutinasGraficas(
             StringBuilder sb, Programa programa, List<OndaInfo> ondas, Set<String> senalesActivas) {
         sb.append("\n; ============================================================================\n");
@@ -652,6 +640,7 @@ public final class GeneradorCodigoObjeto {
         emitirPrint(sb, "con_sec_grf");
         sb.append("\n");
 
+        // Invoca la gráfica 2D por cada onda o las barras de telemetría por variable
         if (!ondas.isEmpty()) {
             for (int i = 0; i < ondas.size(); i++) {
                 OndaInfo o = ondas.get(i);
@@ -681,6 +670,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("    POP EBP\n");
         sb.append("    RET\n");
 
+        // Emite únicamente la subrutina de dibujo que se invocó
         if (!ondas.isEmpty()) {
             emitirSubrutinaOndaAscii(sb);
         } else {
@@ -688,6 +678,7 @@ public final class GeneradorCodigoObjeto {
         }
     }
 
+    /** Emite una invocación cdecl a {@code rt_dibujar_barra_ascii} para una variable de telemetría. */
     private static void emitirLlamadaBarraAscii(
             StringBuilder sb, String varNombre, int lblIdx, String colorConst, int escalaMax) {
         sb.append("    PUSH ").append(escalaMax).append("\n");
@@ -719,13 +710,12 @@ public final class GeneradorCodigoObjeto {
         sb.append("    CALL fprintf\n");
         sb.append("    ADD ESP, 12\n\n");
 
-        // Bucle externo: EBX = fila (0..8)
+        // Bucle externo: EBX = fila (0..8) y etiqueta del eje Y
         sb.append("    XOR EBX, EBX\n");
         sb.append("_OA_FILA:\n");
         sb.append("    CMP EBX, 9\n");
         sb.append("    JGE _OA_FIN\n\n");
 
-        // Etiqueta del eje Y en gris
         emitirColor(sb, "COL_GRIS");
         sb.append("    CMP EBX, 0\n");
         sb.append("    JE _OA_Y_POS\n");
@@ -768,11 +758,10 @@ public final class GeneradorCodigoObjeto {
         sb.append("    AND EAX, 31\n");
         sb.append("    MOV ESI, EAX         ; ESI = fase 0..31\n\n");
 
-        // Si es CUADRADA: fila 0 en 0..15, fila 8 en 16..31, borde '|' en 15 y 31
+        // Despacha onda cuadrada o calcula fila objetivo para SENO/COSENO
         sb.append("    CMP ECX, 2\n");
         sb.append("    JE _OA_CUAD\n");
 
-        // SENO / COSENO: rowTarget = 4 - round(tabla_seno[ESI] * 4 / 100)
         sb.append("    MOV EAX, [tabla_seno + ESI*4]\n");
         sb.append("    IMUL EAX, 4\n");
         sb.append("    CMP EAX, 0\n");
@@ -791,6 +780,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("    JE _OA_PUT_STAR\n");
         sb.append("    JMP _OA_PUT_BG\n\n");
 
+        // Lógica de onda cuadrada y emisión de caracteres ('*', '|', '-', ' ')
         sb.append("_OA_CUAD:\n");
         sb.append("    CMP ESI, 16\n");
         sb.append("    JL _OA_CUAD_HI\n");
@@ -826,6 +816,7 @@ public final class GeneradorCodigoObjeto {
         emitirPutc(sb, 45, "'-'");
         sb.append("\n");
 
+        // Avance de columna/fila, eje X inferior y retorno
         sb.append("_OA_NEXT_C:\n");
         sb.append("    INC EDI\n");
         sb.append("    JMP _OA_COL\n\n");
@@ -857,7 +848,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("    PUSH EBX\n");
         sb.append("    PUSH EDI\n\n");
 
-        // llenos = clamp(|valor| * 40 / escalaMax, 0, 40) sin overflow en IMUL
+        // Calcula bloques llenos = clamp(|valor| * 40 / escalaMax, 0, 40)
         sb.append("    MOV EBX, [EBP+20]\n");
         sb.append("    MOV EAX, [EBP+8]\n");
         sb.append("    CMP EAX, 0\n");
@@ -883,6 +874,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("_BA_OK:\n");
         sb.append("    MOV EBX, EAX         ; EBX = bloques llenos (0..40)\n\n");
 
+        // Imprime etiqueta, 40 caracteres ('#' / '.') y valor numérico final
         emitirColor(sb, "COL_DEF");
         sb.append("    PUSH dword [EBP+12]\n");
         sb.append("    PUSH bar_lbl_fmt\n");
@@ -920,10 +912,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("    RET\n");
     }
 
-    // =============================================================
-    //  TRADUCCIÓN DE CUÁDRUPLOS A x86 32-BIT
-    // =============================================================
-
+    /** Traduce un {@link Cuadruplo} individual a instrucciones ensamblador x86 de 32 bits. */
     private void emitirInstruccion(StringBuilder sb, Cuadruplo q) {
         String op = q.op;
         if ("LABEL".equals(op)) {
@@ -932,6 +921,7 @@ public final class GeneradorCodigoObjeto {
         }
         sb.append("    ; ").append(q).append("\n");
 
+        // Traduce asignaciones y operadores aritméticos
         switch (op) {
             case "=" -> {
                 if ("muestreo".equals(q.resultado) && esNumero(q.arg1)) {
@@ -966,6 +956,7 @@ public final class GeneradorCodigoObjeto {
                 sb.append(lbl).append(":\n");
                 sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
+            // Traduce comparaciones relacionales y operadores lógicos
             case ">", "<", ">=", "<=", "==", "!=" -> {
                 String setOp = switch (op) {
                     case ">" -> "SETG";
@@ -992,6 +983,7 @@ public final class GeneradorCodigoObjeto {
                 sb.append("    XOR EAX, 1\n");
                 sb.append("    MOV [").append(asmSym(q.resultado)).append("], EAX\n");
             }
+            // Traduce saltos de control y llamadas a rutinas de señal
             case "GOTO" -> sb.append("    JMP ").append(q.resultado).append("\n");
             case "JT", "JF" -> {
                 sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
@@ -1009,6 +1001,7 @@ public final class GeneradorCodigoObjeto {
         }
     }
 
+    /** Emite la multiplicación entera o escalada de un {@link Cuadruplo} {@code *}. */
     private void emitirMultiplicacion(StringBuilder sb, Cuadruplo q) {
         String dst = asmSym(q.resultado);
         String factorDecimal = null;
@@ -1021,6 +1014,7 @@ public final class GeneradorCodigoObjeto {
             otroOperando = q.arg2;
         }
 
+        // Emite multiplicación escalada en enteros si algún operando es decimal
         if (factorDecimal != null) {
             double f = Double.parseDouble(factorDecimal);
             if (f == 0.5 || f == 0.25 || f == 0.125) {
@@ -1043,17 +1037,21 @@ public final class GeneradorCodigoObjeto {
             sb.append("    MOV [").append(dst).append("], EAX\n");
             return;
         }
+
+        // Multiplicación entera directa
         sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
         sb.append("    MOV EBX, ").append(operando(q.arg2)).append("\n");
         sb.append("    IMUL EAX, EBX\n");
         sb.append("    MOV [").append(dst).append("], EAX\n");
     }
 
+    /** Emite la división entera o escalada de un {@link Cuadruplo} {@code /} protegida contra divisor cero. */
     private void emitirDivision(StringBuilder sb, Cuadruplo q) {
         String dst = asmSym(q.resultado);
         String lblOk = "_DIV_OK_" + (++contadorDiv);
         String lblFin = "_DIV_FIN_" + contadorDiv;
 
+        // Prepara dividendo y divisor (escalando si el divisor es decimal)
         if (esDecimal(q.arg2)) {
             double d = Double.parseDouble(q.arg2);
             long escala = escalaDecimal(d);
@@ -1066,6 +1064,8 @@ public final class GeneradorCodigoObjeto {
             sb.append("    MOV EAX, ").append(operando(q.arg1)).append("\n");
             sb.append("    MOV EBX, ").append(operando(q.arg2)).append("\n");
         }
+
+        // Ejecuta IDIV protegiendo en tiempo de ejecución contra divisor cero
         sb.append("    CMP EBX, 0\n");
         sb.append("    JNE ").append(lblOk).append("\n");
         sb.append("    XOR EAX, EAX\n");
@@ -1088,12 +1088,14 @@ public final class GeneradorCodigoObjeto {
         return escala;
     }
 
+    /** Emite las subrutinas de soporte en ensamblador para las operaciones de señal utilizadas. */
     private void emitirRutinasSenal(StringBuilder sb, Set<String> rutinas) {
         if (rutinas.isEmpty()) return;
         sb.append("\n; ============================================================================\n");
         sb.append(";  SUBRUTINAS DE OPERACIONES DE SENAL (convencion cdecl, marco EBP)\n");
         sb.append("; ============================================================================\n");
 
+        // Genera la implementación cdecl para cada operación de señal activa
         for (String op : rutinas) {
             String nombreRt = "rt_" + op.toLowerCase(Locale.ROOT);
             switch (op) {
@@ -1123,16 +1125,14 @@ public final class GeneradorCodigoObjeto {
         }
     }
 
-    // =============================================================
-    //  UTILIDADES DE EMISIÓN Y SÍMBOLOS
-    // =============================================================
-
+    /** Emite una llamada a {@code rt_color} para cambiar el color activo de la consola. */
     private static void emitirColor(StringBuilder sb, String colorArg) {
         sb.append("    PUSH ").append(colorArg).append("\n");
         sb.append("    CALL rt_color\n");
         sb.append("    ADD ESP, 4\n");
     }
 
+    /** Emite una llamada a {@code fprintf} para imprimir una cadena en la consola dedicada. */
     private static void emitirPrint(StringBuilder sb, String strArg) {
         sb.append("    PUSH ").append(strArg).append("\n");
         sb.append("    PUSH dword [con_out_fp]\n");
@@ -1140,6 +1140,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("    ADD ESP, 8\n");
     }
 
+    /** Emite una llamada a {@code fputc} para escribir un carácter ASCII en la consola. */
     private static void emitirPutc(StringBuilder sb, int ascii, String comentario) {
         sb.append("    PUSH dword [con_out_fp]\n");
         sb.append("    PUSH ").append(ascii);
@@ -1149,6 +1150,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("    ADD ESP, 8\n");
     }
 
+    /** Convierte un operando de cuádruplo en literal entero, constante de estado o referencia de memoria NASM. */
     private String operando(String arg) {
         if (arg == null) return "0";
         if (ESTADOS_LITERAL.contains(arg)) return arg;
@@ -1156,23 +1158,21 @@ public final class GeneradorCodigoObjeto {
         return "[" + asmSym(arg) + "]";
     }
 
+    /** Convierte un operando de cuádruplo al formato adecuado para apilar con {@code PUSH}. */
     private String operandoPila(String arg) {
         if (arg == null) return "0";
         if (esNumero(arg)) return formatoEntero(arg);
         return "dword [" + asmSym(arg) + "]";
     }
 
-    /**
-     * Devuelve un nombre de símbolo seguro para NASM: conserva intactos los
-     * identificadores ASCII válidos que no chocan con palabras reservadas ni
-     * prefijos internos, y prefija/sanitiza solo cuando hay riesgo de colisión.
-     */
+    /** Devuelve un identificador seguro para NASM, sanitizando y evitando colisiones con reservadas o prefijos internos. */
     private String asmSym(String nombre) {
         if (nombre == null || nombre.isEmpty()) return "v_anon";
         if ("estado".equals(nombre) || "muestreo".equals(nombre)) return nombre;
         String existente = mapaSimbolos.get(nombre);
         if (existente != null) return existente;
 
+        // Sanitiza caracteres no ASCII/alfanuméricos del identificador original
         StringBuilder limpio = new StringBuilder();
         boolean requirioSanitizar = false;
         for (int i = 0; i < nombre.length(); i++) {
@@ -1185,6 +1185,8 @@ public final class GeneradorCodigoObjeto {
                 requirioSanitizar = true;
             }
         }
+
+        // Verifica colisiones con reservadas/prefijos internos y asigna un nombre único
         String base = limpio.toString();
         String lower = base.toLowerCase(Locale.ROOT);
         boolean colisiona = requirioSanitizar
@@ -1207,10 +1209,12 @@ public final class GeneradorCodigoObjeto {
         return unico;
     }
 
+    /** Indica si la cadena corresponde a un identificador de variable y no a un literal ni estado. */
     private static boolean esIdentificadorVariable(String s) {
         return s != null && !s.isEmpty() && !esNumero(s) && !ESTADOS_LITERAL.contains(s);
     }
 
+    /** Redondea una cadena numérica a su representación entera para inmediatos x86. */
     private static String formatoEntero(String num) {
         try {
             return String.valueOf(Math.round(Double.parseDouble(num)));
@@ -1219,6 +1223,7 @@ public final class GeneradorCodigoObjeto {
         }
     }
 
+    /** Comprueba si una cadena puede interpretarse como número {@code double}. */
     private static boolean esNumero(String s) {
         if (s == null || s.isEmpty()) return false;
         try {
@@ -1229,19 +1234,23 @@ public final class GeneradorCodigoObjeto {
         }
     }
 
+    /** Indica si una cadena numérica contiene punto decimal. */
     private static boolean esDecimal(String s) {
         return esNumero(s) && s.contains(".");
     }
 
+    /** Indica si el operador corresponde a control de flujo ({@code LABEL}, {@code GOTO}, {@code JT}, {@code JF}). */
     private static boolean esControl(String op) {
         return "LABEL".equals(op) || "GOTO".equals(op) || "JT".equals(op) || "JF".equals(op);
     }
 
+    /** Indica si el operador requiere una subrutina de procesamiento o generación de señal. */
     private static boolean esRutinaSenal(String op) {
         return "PROMEDIO".equals(op) || "MAXIMO".equals(op)
             || "SENO".equals(op) || "COSENO".equals(op) || "CUADRADA".equals(op);
     }
 
+    /** Elimina comillas simples y dobles para insertar texto seguro en directivas {@code db} de NASM. */
     private static String escaparComillas(String s) {
         return s.replace("\"", "").replace("'", "");
     }

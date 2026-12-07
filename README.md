@@ -26,7 +26,17 @@ Compilador completo para **Timotomata**, un lenguaje de programación orientado 
 
 ## 🚀 Cómo ejecutar
 
-### Opción 1 — Generar y ejecutar el `.exe` (recomendado)
+### Opción 1 — Ejecutar directamente (rápido para desarrollo)
+
+Haz doble clic en:
+
+```
+compile_and_run_gui.bat
+```
+
+Detecta el JDK, descarga JavaFX y RichTextFX si faltan, compila el proyecto y abre directamente la interfaz gráfica.
+
+### Opción 2 — Generar el ejecutable `.exe` autónomo
 
 Haz doble clic en:
 
@@ -44,7 +54,7 @@ Después, abre `dist\Timotomata\Timotomata.exe` para iniciar el compilador.
 
 > El `.exe` es autónomo (incluye su propio runtime y DLLs de JavaFX). Si lo dejas abierto y vuelves a ejecutar `build_exe.bat`, ciérralo primero para que pueda actualizarse.
 
-### Opción 2 — Desde VS Code
+### Opción 3 — Desde VS Code
 
 1. Abre la carpeta del proyecto en VS Code (con **Extension Pack for Java** instalado)
 2. Ejecuta `build_exe.bat` al menos una vez para que se descarguen JavaFX y RichTextFX en `%LOCALAPPDATA%\Timotomata`
@@ -192,6 +202,7 @@ Timotomata/
 ├── pruebas_compilador/           ← Casos de prueba completos (.tm) y salida .asm
 ├── tests/                        ← Batería de pruebas del compilador (.txt) y .asm
 ├── dist/                         ← Ejecutable generado (Timotomata\Timotomata.exe)
+├── compile_and_run_gui.bat       ← Compila y abre la interfaz gráfica directamente
 ├── build_exe.bat                 ← Compila y genera dist\Timotomata\Timotomata.exe
 └── README.md
 ```

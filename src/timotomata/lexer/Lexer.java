@@ -4,14 +4,14 @@ import java.util.*;
 
 
 
-// Alfabeto  : 17 clases de caracteres (LETRA, DIGITO, etc.)
-// Estados   : 13 estados (Q0 inicial, Q_ID, Q_NUM, ...)
-// Transición: TABLA_TRANS[estado][clase] - siguiente estado
-
-
+/**
+ * Analizador léxico basado en un AFD dirigido por tabla ({@link #TABLA_TRANS}).
+ * Convierte el código fuente en una lista de {@link Token} para {@link timotomata.parser.Parser}
+ * y registra errores léxicos y sus rangos para la interfaz ({@code AppController}).
+ */
 public class Lexer {
 
-    //  1. ALFABETO (clases de caracteres) 
+    // Clases de caracteres que indexan las columnas de la tabla de transiciones.
     public static final int
         LETRA = 0,  DIGITO = 1,  PUNTO = 2,
         ESP = 3,    NL = 4,
@@ -21,145 +21,123 @@ public class Lexer {
         DOSPUNTOS = 18, LIZQ = 19, LDER = 20;
     public static final int NUM_CLASES = 21;
 
-    //  2. ESTADOS DEL AFD 
+    // Estados del AFD y valor centinela para transiciones inexistentes.
     public static final int
-        Q0 = 0,             // Estado inicial
-        Q_ID = 1,           // Leyendo identificador / palabra reservada
-        Q_NUM = 2,          // Leyendo parte entera de un número
-        Q_NUM_PUNTO = 3,    // Acabamos de ver '.' en un número
-        Q_NUM_DEC = 4,      // Leyendo parte decimal
-        Q_EQ = 5,           // Vimos '=', esperando ver si es '=' o algo más
-        Q_GT = 6,           // Vimos '>', esperando ver si es '='
-        Q_LT = 7,           // Vimos '<', esperando ver si es '=' o '>'
-        Q_NOT = 8,          // Vimos '!', esperando ver si es '='
-        Q_DIV = 9,          // Vimos '/', esperando ver si es '/' o '*' (comentario)
-        Q_COM_LINEA = 10,   // Dentro de comentario //
-        Q_COM_BLOQ = 11,    // Dentro de comentario /* */
-        Q_COM_BLOQ_FIN = 12;// Vimos '*' dentro de /*, esperando '/' para cerrar
+        Q0 = 0,
+        Q_ID = 1,
+        Q_NUM = 2,
+        Q_NUM_PUNTO = 3,
+        Q_NUM_DEC = 4,
+        Q_EQ = 5,
+        Q_GT = 6,
+        Q_LT = 7,
+        Q_NOT = 8,
+        Q_DIV = 9,
+        Q_COM_LINEA = 10,
+        Q_COM_BLOQ = 11,
+        Q_COM_BLOQ_FIN = 12;
     public static final int NUM_ESTADOS = 13;
     public static final int SIN_TRANS = -1;
 
-    //  3. FUNCIÓN DE TRANSICIÓN 
-    // TABLA_TRANS[estado][clase] = siguiente estado
-    // SIN_TRANS = transición no definida (estado muerto)
-
+    // TABLA_TRANS[estado][clase] = siguiente estado (SIN_TRANS = estado muerto).
     public static final int[][] TABLA_TRANS = new int[NUM_ESTADOS][NUM_CLASES];
 
-    //  4. ESTADOS DE ACEPTACIÓN 
-    // Los estados que, al no poder avanzar, producen un token.
+    // Estados que producen un token al no poder avanzar (maximal munch).
     public static final boolean[] ES_ACEPTACION = new boolean[NUM_ESTADOS];
 
     static {
-        // Inicializar todo a SIN_TRANS
+        // Inicializa todas las celdas de la tabla como estado muerto.
         for (int[] fila : TABLA_TRANS) Arrays.fill(fila, SIN_TRANS);
 
         // Transiciones desde Q0 (estado inicial)
         TABLA_TRANS[Q0][LETRA]    = Q_ID;
         TABLA_TRANS[Q0][DIGITO]   = Q_NUM;
-        TABLA_TRANS[Q0][ESP]      = Q0;      // ignorar espacios
-        TABLA_TRANS[Q0][NL]       = Q0;      // salto de línea
-        TABLA_TRANS[Q0][MAS]      = Q0;      // token directo
-        TABLA_TRANS[Q0][MENOS]    = Q0;      // token directo
-        TABLA_TRANS[Q0][POR]      = Q0;      // token directo
-        TABLA_TRANS[Q0][DIV]      = Q_DIV;   // podría ser /, //, /*
-        TABLA_TRANS[Q0][IGUAL]    = Q_EQ;    // podría ser = o ==
-        TABLA_TRANS[Q0][MAYOR_]   = Q_GT;    // podría ser > o >=
-        TABLA_TRANS[Q0][MENOR_]   = Q_LT;    // podría ser <, <=, <>
-        TABLA_TRANS[Q0][EXCL]     = Q_NOT;   // podría ser ! o !=
-        TABLA_TRANS[Q0][PUNTOCOMA]= Q0;      // token directo
-        TABLA_TRANS[Q0][PIZQ]     = Q0;      // token directo
-        TABLA_TRANS[Q0][PDER]     = Q0;      // token directo
-        TABLA_TRANS[Q0][COMA_]    = Q0;      // token directo
-        TABLA_TRANS[Q0][DOSPUNTOS]= Q0;      // token directo
-        TABLA_TRANS[Q0][LIZQ]     = Q0;      // token directo
-        TABLA_TRANS[Q0][LDER]     = Q0;      // token directo
-        
+        TABLA_TRANS[Q0][ESP]      = Q0;
+        TABLA_TRANS[Q0][NL]       = Q0;
+        TABLA_TRANS[Q0][MAS]      = Q0;
+        TABLA_TRANS[Q0][MENOS]    = Q0;
+        TABLA_TRANS[Q0][POR]      = Q0;
+        TABLA_TRANS[Q0][DIV]      = Q_DIV;
+        TABLA_TRANS[Q0][IGUAL]    = Q_EQ;
+        TABLA_TRANS[Q0][MAYOR_]   = Q_GT;
+        TABLA_TRANS[Q0][MENOR_]   = Q_LT;
+        TABLA_TRANS[Q0][EXCL]     = Q_NOT;
+        TABLA_TRANS[Q0][PUNTOCOMA]= Q0;
+        TABLA_TRANS[Q0][PIZQ]     = Q0;
+        TABLA_TRANS[Q0][PDER]     = Q0;
+        TABLA_TRANS[Q0][COMA_]    = Q0;
+        TABLA_TRANS[Q0][DOSPUNTOS]= Q0;
+        TABLA_TRANS[Q0][LIZQ]     = Q0;
+        TABLA_TRANS[Q0][LDER]     = Q0;
 
-        //  Transiciones desde Q_ID 
         TABLA_TRANS[Q_ID][LETRA]  = Q_ID;
         TABLA_TRANS[Q_ID][DIGITO] = Q_ID;
         ES_ACEPTACION[Q_ID] = true;
 
-        //  Transiciones desde Q_NUM (parte entera) 
         TABLA_TRANS[Q_NUM][DIGITO] = Q_NUM;
         TABLA_TRANS[Q_NUM][PUNTO]  = Q_NUM_PUNTO;
         ES_ACEPTACION[Q_NUM] = true;
 
-        //  Transiciones desde Q_NUM_PUNTO (acabamos de ver .) 
+        // Un segundo '.' cae en SIN_TRANS (error léxico).
         TABLA_TRANS[Q_NUM_PUNTO][DIGITO] = Q_NUM_DEC;
-        // Si viene otro '.' → SIN_TRANS (error: segundo punto decimal)
 
-        //  Transiciones desde Q_NUM_DEC (parte decimal) 
         TABLA_TRANS[Q_NUM_DEC][DIGITO] = Q_NUM_DEC;
         ES_ACEPTACION[Q_NUM_DEC] = true;
 
-        //  Transiciones desde Q_EQ (vimos =) 
-        TABLA_TRANS[Q_EQ][IGUAL] = Q0;   // ==   → token IGUAL_IGUAL
-        // Cualquier otra cosa → SIN_TRANS → retroceder y emitir ASIGNACION
+        // Operadores compuestos (==, >=, <=, <>, !=); si no coinciden, retroceden al unario.
+        TABLA_TRANS[Q_EQ][IGUAL]  = Q0;
+        TABLA_TRANS[Q_GT][IGUAL]  = Q0;
+        TABLA_TRANS[Q_LT][IGUAL]  = Q0;
+        TABLA_TRANS[Q_LT][MAYOR_] = Q0;
+        TABLA_TRANS[Q_NOT][IGUAL] = Q0;
 
-        //  Transiciones desde Q_GT (vimos >) 
-        TABLA_TRANS[Q_GT][IGUAL] = Q0;   // >=   → token MAYOR_IGUAL
+        TABLA_TRANS[Q_DIV][DIV] = Q_COM_LINEA;
+        TABLA_TRANS[Q_DIV][POR] = Q_COM_BLOQ;
 
-        //  Transiciones desde Q_LT (vimos <) 
-        TABLA_TRANS[Q_LT][IGUAL] = Q0;   // <=   → token MENOR_IGUAL
-        TABLA_TRANS[Q_LT][MAYOR_] = Q0;  // <>   → token DIFERENTE
-
-        //  Transiciones desde Q_NOT (vimos !) 
-        TABLA_TRANS[Q_NOT][IGUAL] = Q0;  // !=   → token DIFERENTE
-
-        //  Transiciones desde Q_DIV (vimos /) 
-        TABLA_TRANS[Q_DIV][DIV] = Q_COM_LINEA;  // //   → comentario de línea
-        TABLA_TRANS[Q_DIV][POR] = Q_COM_BLOQ;    // /*   → comentario de bloque
-        // Cualquier otra cosa → SIN_TRANS → retroceder y emitir DIV
-
-        //  Transiciones desde Q_COM_LINEA (//) 
-        // Todo se queda en Q_COM_LINEA excepto NL que vuelve a Q0
+        // Transiciones para comentarios de línea (//) y de bloque (/* ... */)
         for (int c = 0; c < NUM_CLASES; c++) {
             if (c != NL) TABLA_TRANS[Q_COM_LINEA][c] = Q_COM_LINEA;
         }
         TABLA_TRANS[Q_COM_LINEA][NL] = Q0;
 
-        //  Transiciones desde Q_COM_BLOQ (/*) 
-        // Todo se queda salvo POR que va a Q_COM_BLOQ_FIN
         for (int c = 0; c < NUM_CLASES; c++) {
             if (c != POR) TABLA_TRANS[Q_COM_BLOQ][c] = Q_COM_BLOQ;
         }
         TABLA_TRANS[Q_COM_BLOQ][POR] = Q_COM_BLOQ_FIN;
 
-        //  Transiciones desde Q_COM_BLOQ_FIN (vimos * dentro de /*) 
-        TABLA_TRANS[Q_COM_BLOQ_FIN][DIV] = Q0;           // */  → cierra comentario
-        TABLA_TRANS[Q_COM_BLOQ_FIN][POR] = Q_COM_BLOQ_FIN; // **  → sigue esperando /
+        TABLA_TRANS[Q_COM_BLOQ_FIN][DIV] = Q0;
+        TABLA_TRANS[Q_COM_BLOQ_FIN][POR] = Q_COM_BLOQ_FIN;
         for (int c = 0; c < NUM_CLASES; c++) {
             if (c != DIV && c != POR)
-                TABLA_TRANS[Q_COM_BLOQ_FIN][c] = Q_COM_BLOQ; // vuelve a comentario
+                TABLA_TRANS[Q_COM_BLOQ_FIN][c] = Q_COM_BLOQ;
         }
     }
 
-    // ---- 5. ATRIBUTOS DEL LEXER ----
+    // Estado interno del lexer: código fuente, tokens, errores, rangos y cursor.
     String fuente;
     List<Token> tokens = new ArrayList<>();
     List<String> erroresLexicos = new ArrayList<>();
-    // Rangos [inicio, fin) en 'fuente' de cada error léxico nativo,
-    // para subrayarlos en el editor. Los typos de reservadas se
-    // ubican después por token (AppController).
     List<int[]> rangosErrorLexico = new ArrayList<>();
     int actual = 0;
     int linea = 1;
     int columna = 1;
 
+    /** Inicializa el analizador léxico con el código fuente a escanear. */
     public Lexer(String fuente) {
         this.fuente = fuente;
     }
 
+    /** Devuelve los mensajes de error léxico detectados durante el escaneo. */
     public List<String> getErroresLexicos() {
         return erroresLexicos;
     }
 
+    /** Devuelve los rangos {@code [inicio, fin)} de errores léxicos para subrayado en la interfaz. */
     public List<int[]> getRangosErrorLexico() {
         return rangosErrorLexico;
     }
 
-    // ---- 6. CLASIFICADOR DE CARACTERES ----
+    /** Asigna a un carácter su clase de columna para consultar {@link #TABLA_TRANS}. */
     int clasificar(char c) {
         if (Character.isLetter(c) || c == '_') return LETRA;
         if (Character.isDigit(c)) return DIGITO;
@@ -186,10 +164,9 @@ public class Lexer {
         };
     }
 
-    // ---- 7. SIMULADOR DEL AFD 
-    
+    /** Ejecuta el AFD sobre el código fuente y devuelve la lista de {@link Token} terminada en {@code EOF}. */
     public List<Token> escanear() {
-        // Ignorar BOM UTF-8 (U+FEFF) al inicio del archivo si existe
+        // Ignora BOM UTF-8 inicial si existe y recorre la entrada con maximal munch
         if (actual == 0 && !fin() && ver() == '\uFEFF') {
             avanzar();
         }
@@ -201,6 +178,7 @@ public class Lexer {
             int ultimoAcept = -1;
             int posUltimaAcept = -1;
 
+            // Avanza el AFD mientras existan transiciones válidas actualizando posición
             while (!fin()) {
                 char c = ver();
                 int clase = clasificar(c);
@@ -208,9 +186,7 @@ public class Lexer {
 
                 if (sigEstado == SIN_TRANS) break;
 
-                // Consumir el carácter
                 avanzar();
-                // Actualizar línea y columna
                 if (clase == NL) {
                     if (estado != Q_COM_LINEA) {
                         linea++;
@@ -220,21 +196,18 @@ public class Lexer {
                     columna++;
                 }
 
-                //  Caso 1: Transición a Q0 (token completado) 
+                // Cierre de comentario o emisión de operador compuesto al volver a Q0
                 if (sigEstado == Q0 && estado != Q0) {
                     if (estado == Q_COM_BLOQ_FIN && clase == DIV) {
-                        // */ — comentario de bloque cerrado
                         inicio = actual;
                         break;
                     }
                     if (estado == Q_COM_LINEA && clase == NL) {
-                        // // comentario — termina en nueva línea
                         linea++;
                         columna = 1;
                         inicio = actual;
                         break;
                     }
-                    // Solo llegamos aquí para ==, >=, <=, !=, <>
                     String lexema = fuente.substring(inicio, actual);
                     emitirTokenCompuesto(estado, clase, lexema, inicioLinea, inicioColumna);
                     inicio = actual;
@@ -246,13 +219,12 @@ public class Lexer {
 
                 estado = sigEstado;
 
-                //  Caso 2: Estado de aceptación 
+                // Registra último estado de aceptación y emite tokens directos de 1 carácter
                 if (ES_ACEPTACION[estado]) {
                     ultimoAcept = estado;
                     posUltimaAcept = actual;
                 }
 
-                //  Caso 3: Token directo de 1 carácter 
                 if (estado == Q0 && actual - inicio == 1) {
                     String lexema = fuente.substring(inicio, actual);
                     int claseInicial = clasificar(lexema.charAt(0));
@@ -265,7 +237,7 @@ public class Lexer {
                 }
             }
 
-            //  Al salir del bucle 
+            // Resuelve el lexema acumulado, retrocede a operador unario o reporta error léxico
             if (inicio == actual && !fin()) {
                 char cActual = fuente.charAt(actual);
                 int claseActual = clasificar(cActual);
@@ -286,18 +258,16 @@ public class Lexer {
                 String lexema = fuente.substring(inicio, inicio + 1);
                 emitirTokenUnario(estado, lexema, inicioLinea, inicioColumna);
                 if (estado == Q_NOT) {
-                    // '!' sin '=' es error léxico: subrayar el '!'.
                     rangosErrorLexico.add(new int[]{inicio, inicio + 1});
                 }
                 columna = inicioColumna + 1;
                 actual = inicio + 1;
             } else if (estado == Q_COM_LINEA) {
-                // Un comentario de línea también es válido si termina en EOF.
+                // Comentario de línea cerrado por EOF
             } else if (estado == Q_COM_BLOQ || estado == Q_COM_BLOQ_FIN) {
                 erroresLexicos.add("Error lexico en linea " + inicioLinea
                     + ": Comentario de bloque iniciado en linea " + inicioLinea + " no fue cerrado, se esperaba '*/'");
                 rangosErrorLexico.add(new int[]{inicio, fuente.length()});
-                // Consumir el resto evita volver a tokenizar el contenido del comentario.
                 actual = fuente.length();
             } else if (actual > inicio) {
                 erroresLexicos.add("Error lexico en linea " + inicioLinea
@@ -314,8 +284,7 @@ public class Lexer {
         return tokens;
     }
 
-    // ---- 8. EMISIÓN DE TOKENS 
-
+    /** Clasifica un identificador, palabra reservada o número aceptado y agrega el {@link Token}. */
     void emitirToken(int estado, String lexema, int linea, int columna) {
         if (estado == Q_ID) {
 
@@ -360,6 +329,7 @@ public class Lexer {
         }
     }
 
+    /** Emite el {@link Token} correspondiente a un símbolo simple de un carácter. */
     void emitirTokenDirecto(int clase, String lexema, int linea, int columna) {
         switch (clase) {
             case MAS  -> agregar(TipoToken.MAS, lexema, linea, columna);
@@ -372,11 +342,12 @@ public class Lexer {
             case LDER -> agregar(TipoToken.LLAVE_DER, lexema, linea, columna);
             case COMA_ -> agregar(TipoToken.COMA, lexema, linea, columna);
             case DOSPUNTOS -> agregar(TipoToken.DOS_PUNTOS, lexema, linea, columna);
-            case ESP, NL -> {}  // espacios y saltos de línea se ignoran
-            default -> { /* no debería ocurrir */ }
+            case ESP, NL -> {}
+            default -> {}
         }
     }
 
+    /** Emite el {@link Token} de un operador relacional de dos caracteres ({@code ==}, {@code >=}, {@code <=}, {@code <>}, {@code !=}). */
     void emitirTokenCompuesto(int estadoOrigen, int clase, String lexema, int linea, int columna) {
         if (estadoOrigen == Q_EQ && clase == IGUAL) {
             agregar(TipoToken.IGUAL_IGUAL, lexema, linea, columna);
@@ -393,6 +364,7 @@ public class Lexer {
         }
     }
 
+    /** Emite el {@link Token} de un operador de un carácter al retroceder o registra error por {@code !} aislado. */
     void emitirTokenUnario(int estado, String lexema, int linea, int columna) {
         switch (estado) {
             case Q_EQ  -> agregar(TipoToken.ASIGNACION, lexema, linea, columna);
@@ -404,19 +376,22 @@ public class Lexer {
         }
     }
 
-    // ---- 9. MÉTODOS AUXILIARES 
+    /** Devuelve el carácter actual del código fuente sin avanzar el cursor. */
     char ver() {
         return fuente.charAt(actual);
     }
 
+    /** Devuelve el carácter actual y avanza el cursor una posición. */
     char avanzar() {
         return fuente.charAt(actual++);
     }
 
+    /** Indica si el cursor alcanzó el final del código fuente. */
     boolean fin() {
         return actual >= fuente.length();
     }
 
+    /** Crea un {@link Token} y lo añade a la lista de salida. */
     void agregar(TipoToken tipo, String lexema, int linea, int columna) {
         tokens.add(new Token(tipo, lexema, linea, columna));
     }

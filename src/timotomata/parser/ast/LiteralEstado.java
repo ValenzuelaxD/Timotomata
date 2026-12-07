@@ -1,24 +1,22 @@
 package timotomata.parser.ast;
 
 /**
- * Literal de estado del sistema: {@code NORMAL}, {@code PICO}, {@code CAIDA} o
- * {@code INESTABLE}.
- *
- * <p>Es el otro operando de {@code estado == PICO}. Como {@link EstadoActual},
- * no es una magnitud y no tiene unidad: el analizador solo admite que uno de
- * los dos lados de una comparación sea un estado.
+ * Nodo AST para un literal de estado del sistema ({@code normal}, {@code pico}, {@code caida} o {@code inestable}).
+ * Producido por {@link timotomata.parser.Parser} y consumido por {@code AnalizadorSemantico} y {@code GeneradorCuadruplos}.
  */
 public class LiteralEstado implements Expresion {
 
-    /** El lexema tal como lo escribió el programador. */
+    // Nombre normalizado del estado del sistema y línea fuente.
     public final String nombre;
 
     public int linea;
 
+    /** Crea un literal de estado del sistema con su nombre normalizado. */
     public LiteralEstado(String nombre) {
         this.nombre = nombre;
     }
 
+    /** Devuelve el nombre del estado del sistema. */
     @Override
     public String toString() {
         return nombre;

@@ -25,27 +25,19 @@ import timotomata.parser.ast.Sensor;
 import timotomata.semantic.AnalizadorSemantico;
 
 /**
- * Verificador automático de equivalencia semántica entre el código intermedio
- * original y el código intermedio optimizado.
- *
- * <p>Para cada archivo que compila limpio:
- * <ol>
- *   <li>Valida invariantes estructurales de la tabla optimizada (índices
- *       consecutivos, saltos válidos, sin etiquetas huérfanas, sin aumento de
- *       tamaño).</li>
- *   <li>Ejecuta ambas tablas en un intérprete determinista de cuádruplos sobre
- *       cientos de vectores de sensores (aleatorios + valores frontera alrededor
- *       de los umbrales) y para los 4 posibles estados previos.</li>
- *   <li>Comprueba que {@code estado} final y {@code muestreo} coincidan
- *       exactamente en el 100% de las ejecuciones.</li>
- * </ol>
+ * Herramienta de verificación que compara la {@link TablaCuadruplos} original de
+ * {@link GeneradorCuadruplos} contra la versión optimizada por {@link OptimizadorCuadruplos}.
+ * Valida invariantes estructurales y comprueba equivalencia semántica ejecutando ambas
+ * tablas en un intérprete determinista sobre vectores de sensores y estados iniciales.
  */
 public final class VerificadorOptimizacion {
 
+    // Estados posibles de prueba, cantidad de vectores y límite de pasos del intérprete
     private static final String[] ESTADOS = { "NORMAL", "PICO", "CAIDA", "INESTABLE" };
     private static final int VECTORES_POR_PROGRAMA = 200;
     private static final int MAX_PASOS = 10_000;
 
+    /** Compila, optimiza y verifica estructura y equivalencia semántica sobre cada archivo recibido. */
     public static void main(String[] args) throws IOException {
         if (args.length == 0) {
             System.err.println("uso: VerificadorOptimizacion <archivo1.txt> [mas archivos...]");
@@ -57,6 +49,7 @@ public final class VerificadorOptimizacion {
         int omitidos = 0;
 
         for (String arg : args) {
+            // Lee y compila el archivo, omitiendo los que tienen errores esperados
             Path p = Path.of(arg);
             if (!Files.isReadable(p)) {
                 System.err.println("[ERROR] No se puede leer: " + p);
@@ -82,6 +75,7 @@ public final class VerificadorOptimizacion {
                 continue;
             }
 
+            // Genera cuádruplos, optimiza y valida estructura y equivalencia
             probados++;
             TablaCuadruplos orig = new GeneradorCuadruplos().generar(prog);
             List<String> nombresUsuario = prog.simbolos.todos().stream()
@@ -93,6 +87,7 @@ public final class VerificadorOptimizacion {
             verificarEstructura(res, problemas);
             verificarEquivalencia(prog, orig, res.optimizada, problemas);
 
+            // Reporta el resultado de verificación del archivo
             if (problemas.isEmpty()) {
                 System.out.printf(
                     "[OK]      %-30s %3d -> %3d (-%4.1f%%) | temp %2d -> %2d | saltos %2d -> %2d | %d ejecuciones identicas%n",
@@ -118,6 +113,7 @@ public final class VerificadorOptimizacion {
         System.exit(fallos == 0 ? 0 : 1);
     }
 
+    /** Comprueba invariantes estructurales de la tabla optimizada en {@link ResultadoOptimizacion}. */
     private static void verificarEstructura(ResultadoOptimizacion res, List<String> errores) {
         List<Cuadruplo> lista = res.optimizada.cuadruplos();
         if (res.cuadruplosDespues > res.cuadruplosAntes) {
@@ -125,6 +121,7 @@ public final class VerificadorOptimizacion {
                 + res.cuadruplosAntes + " -> " + res.cuadruplosDespues);
         }
 
+        // Valida índices consecutivos y recolecta etiquetas y destinos de salto
         Set<String> etiquetas = new HashSet<>();
         Set<String> destinos = new HashSet<>();
         for (int i = 0; i < lista.size(); i++) {
@@ -140,6 +137,8 @@ public final class VerificadorOptimizacion {
                 destinos.add(c.resultado);
             }
         }
+
+        // Verifica que todo destino exista y que no queden etiquetas huérfanas
         for (String d : destinos) {
             if (!etiquetas.contains(d)) {
                 errores.add("Salto hacia etiqueta inexistente: " + d);
@@ -152,17 +151,18 @@ public final class VerificadorOptimizacion {
         }
     }
 
+    /** Ejecuta la tabla original y la optimizada sobre vectores de sensores para validar salidas idénticas. */
     private static void verificarEquivalencia(
             Programa prog, TablaCuadruplos orig, TablaCuadruplos opt, List<String> errores) {
         Random rnd = new Random(42L + prog.sensores.size() * 31L);
         List<Double> valoresUmbral = new ArrayList<>(prog.umbrales.values());
 
         for (int v = 0; v < VECTORES_POR_PROGRAMA; v++) {
+            // Genera lecturas frontera alrededor de umbrales (primeros 20) o pseudoaleatorias
             Map<String, Double> sensores = new HashMap<>();
             for (Sensor s : prog.sensoresDeclarados) {
                 double val;
                 if (v < 20 && !valoresUmbral.isEmpty()) {
-                    // Casos frontera exactos alrededor de umbrales
                     double base = valoresUmbral.get((v + s.nombre().hashCode() & 0x7fffffff) % valoresUmbral.size());
                     double delta = switch (v % 5) {
                         case 0 -> 0.0;
@@ -178,6 +178,7 @@ public final class VerificadorOptimizacion {
                 sensores.put(s.nombre(), val);
             }
 
+            // Ejecuta ambas tablas por cada estado inicial y compara salidas observables
             for (String estadoPrevio : ESTADOS) {
                 EstadoMaquina rOrig = ejecutar(orig, sensores, estadoPrevio, v + 1);
                 EstadoMaquina rOpt = ejecutar(opt, sensores, estadoPrevio, v + 1);
@@ -210,7 +211,9 @@ public final class VerificadorOptimizacion {
         }
     }
 
+    /** Snapshot del estado observable tras ejecutar una tabla de cuádruplos. */
     private static final class EstadoMaquina {
+        // Campos observables de salida y posible error de ejecución
         String estado;
         double muestreo;
         Map<String, Object> actuadores = new HashMap<>();
@@ -223,6 +226,7 @@ public final class VerificadorOptimizacion {
         EstadoMaquina out = new EstadoMaquina();
         List<Cuadruplo> insts = tabla.cuadruplos();
 
+        // Indexa etiquetas y carga sensores y estado inicial en memoria
         Map<String, Integer> etiquetas = new HashMap<>();
         for (int i = 0; i < insts.size(); i++) {
             if ("LABEL".equals(insts.get(i).op)) {
@@ -236,6 +240,7 @@ public final class VerificadorOptimizacion {
         }
         mem.put("estado", estadoInicial);
 
+        // Ejecuta instrucciones secuencialmente con protección contra ciclos infinitos
         int pc = 0;
         int pasos = 0;
         while (pc < insts.size()) {
@@ -386,6 +391,7 @@ public final class VerificadorOptimizacion {
             }
         }
 
+        // Extrae el estado observable final desde la memoria
         out.estado = String.valueOf(mem.get("estado"));
         Object m = mem.get("muestreo");
         out.muestreo = m instanceof Double d ? d : 0.0;
@@ -393,6 +399,7 @@ public final class VerificadorOptimizacion {
         return out;
     }
 
+    /** Resuelve un operando consultando la memoria del intérprete o parseándolo como literal. */
     private static Object resolver(String token, Map<String, Object> mem) {
         if (token == null) return 0.0;
         if (mem.containsKey(token)) return mem.get(token);
@@ -403,6 +410,7 @@ public final class VerificadorOptimizacion {
         }
     }
 
+    /** Convierte un operando resuelto a {@code double} devolviendo {@code 0.0} si no es numérico. */
     private static double aDouble(String token, Map<String, Object> mem) {
         Object v = resolver(token, mem);
         if (v instanceof Double d) return d;

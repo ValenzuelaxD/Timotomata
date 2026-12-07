@@ -7,35 +7,28 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Tabla de cuadruplos de un programa, con los contadores que hacen falta para
- * nombrar temporales y etiquetas.
- *
- * <p>Los temporales son globales al programa ({@code t0, t1, ...}) y las
- * etiquetas tambien ({@code L1, L2, ...}). Reiniciar los contadores por
- * sentencia daria tablas mas cortas pero mucho mas dificiles de leer y de
- * seguir, y aqui la tabla se muestra al usuario.
+ * Secuencia ordenada de {@link Cuadruplo} de un programa con generadores globales de temporales y etiquetas.
+ * Construida por {@link GeneradorCuadruplos} y consumida por {@code OptimizadorCuadruplos} y la generación de código.
  */
 public final class TablaCuadruplos {
 
+    // Almacenamiento de cuádruplos, nombres reservados y contadores de generación
     private final List<Cuadruplo> lista = new ArrayList<>();
     private final Set<String> nombresReservados = new HashSet<>();
     private int contadorTemporales;
     private int contadorEtiquetas;
 
+    /** Crea una tabla de cuádruplos vacía sin nombres reservados. */
     public TablaCuadruplos() { }
 
+    /** Crea una tabla reservando los nombres de usuario para evitar colisiones con temporales. */
     public TablaCuadruplos(Collection<String> nombresUsuario) {
         if (nombresUsuario != null) {
             this.nombresReservados.addAll(nombresUsuario);
         }
     }
 
-    /**
-     * Agrega una instruccion y devuelve el cuadruplo creado.
-     *
-     * <p>El indice se asigna solo: es la posicion que ocupa en la tabla, y es
-     * la que se usa para senalar una instruccion concreta.
-     */
+    /** Agrega una instrucción asignándole el siguiente índice secuencial. */
     public Cuadruplo emitir(String op, String arg1, String arg2,
                             String resultado, int linea) {
         Cuadruplo c = new Cuadruplo(lista.size(), op, arg1, arg2, resultado, linea);
@@ -43,7 +36,7 @@ public final class TablaCuadruplos {
         return c;
     }
 
-    /** Siguiente temporal libre: {@code t0}, {@code t1}, ... (evita colisionar con variables de usuario). */
+    /** Devuelve el siguiente temporal libre ({@code t0, t1, ...}) sin colisionar con identificadores del programa. */
     public String nuevoTemporal() {
         String nombre;
         do {
@@ -52,21 +45,22 @@ public final class TablaCuadruplos {
         return nombre;
     }
 
-    /** Siguiente etiqueta libre: {@code L1}, {@code L2}, ... */
+    /** Devuelve la siguiente etiqueta libre ({@code L1, L2, ...}). */
     public String nuevaEtiqueta() {
         return "L" + (++contadorEtiquetas);
     }
 
-    /** Cuadruplos en orden de ejecucion. */
+    /** Devuelve una copia inmutable de la lista de {@link Cuadruplo} emitidos. */
     public List<Cuadruplo> cuadruplos() {
         return List.copyOf(lista);
     }
 
+    /** Devuelve el número total de cuádruplos almacenados en la tabla. */
     public int size() {
         return lista.size();
     }
 
-    /** Volcado en texto, una instruccion por linea. */
+    /** Concatena la representación textual de todos los cuádruplos línea por línea. */
     public String texto() {
         StringBuilder sb = new StringBuilder();
         for (Cuadruplo c : lista) {
@@ -75,6 +69,7 @@ public final class TablaCuadruplos {
         return sb.toString();
     }
 
+    /** Devuelve el listado completo de cuádruplos en formato de texto. */
     @Override
     public String toString() {
         return texto();

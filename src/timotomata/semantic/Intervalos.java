@@ -5,45 +5,24 @@ import java.util.Comparator;
 import java.util.List;
 
 /**
- * CONJUNTOS DE INTERVALOS
- * =======================
- *
- * Una unión disjunta de intervalos sobre la recta real, en forma canónica:
- * ordenados, sin solaparse y sin intervalos vacíos.
- *
- * <p>Es la representación con la que el analizador razona sobre reglas. Cada
- * comparación se traduce a un conjunto —{@code voltaje > 220} es el intervalo
- * {@code (220, +inf)}— y con esa representación se puede preguntar si una regla
- * es alcanzable, si dos reglas se contradicen, o qué valores dejan sin cubrir
- * ninguna.
- *
- * <p>La forma canónica no es un detalle: sin ella, {@code unir} de dos conjuntos
- * que se tocan produciría {@code [0,5) U [5,10]} en lugar de {@code [0,10]}, y
- * la pregunta "¿queda algo sin cubrir?" respondería que sí cuando no queda
- * nada.
- *
- * <p>Toda operación devuelve una lista nueva y ordenada, y no toca sus
- * argumentos.
+ * Representa uniones disjuntas de intervalos reales en forma canónica (ordenados y sin solapamientos).
+ * Utilizada por {@link AnalizadorSemantico} para detectar solapamientos y contradicciones entre reglas.
  */
 public final class Intervalos {
 
+    /** Constructor privado para evitar la instanciación de esta clase utilitaria. */
     private Intervalos() { }
 
-    /** La recta real entera. */
+    // Constantes que representan el conjunto universo y el conjunto vacío.
     public static final List<Intervalo> UNIVERSO = List.of(
         new Intervalo(Double.NEGATIVE_INFINITY, true, Double.POSITIVE_INFINITY, true));
 
-    /** El conjunto vacío. */
     public static final List<Intervalo> VACIO = List.of();
 
-    /**
-     * Intervalo semiabierto, con sus extremos incluidos o no.
-     *
-     * <p>Es inmutable. {@link Double#NEGATIVE_INFINITY} y
-     * {@link Double#POSITIVE_INFINITY} funcionan como extremos abiertos naturales.
-     */
+    /** Intervalo real inmutable con extremos opcionalmente inclusivos. */
     public record Intervalo(double lo, boolean loInc, double hi, boolean hiInc) {
 
+        /** Indica si el valor real {@code v} pertenece a este intervalo. */
         public boolean contiene(double v) {
             if (v < lo) return false;
             if (v > hi) return false;
@@ -52,10 +31,12 @@ public final class Intervalos {
             return true;
         }
 
+        /** Indica si el intervalo no contiene ningún valor real válido. */
         public boolean esVacio() {
             return lo > hi || (lo == hi && !(loInc && hiInc));
         }
 
+        /** Representa el intervalo en notación matemática estándar con corchetes o paréntesis. */
         @Override
         public String toString() {
             String inf = lo == Double.NEGATIVE_INFINITY ? "-inf" : formato(lo);
@@ -63,6 +44,7 @@ public final class Intervalos {
             return (loInc ? "[" : "(") + inf + ", " + sup + (hiInc ? "]" : ")");
         }
 
+        /** Formatea un extremo numérico sin decimales cuando es entero exacto. */
         private static String formato(double v) {
             if (v == Math.floor(v) && !Double.isInfinite(v)) {
                 return String.valueOf((long) v);
@@ -71,16 +53,7 @@ public final class Intervalos {
         }
     }
 
-    // =============================================================
-    //  CONSTRUCTORES
-    // =============================================================
-
-    /**
-     * Conjunto definido por un operador relacional contra una constante.
-     *
-     * <p>Devuelve vacío para operadores que no son relacionales, para que el
-     * llamante pueda descartar la comparación sin tratar cada caso.
-     */
+    /** Construye el conjunto definido por un operador relacional contra una constante. */
     public static List<Intervalo> deOperador(String op, double c) {
         List<Intervalo> r = new ArrayList<>();
         switch (op) {
@@ -105,26 +78,23 @@ public final class Intervalos {
             case ">=" -> "<=";
             case "<"  -> ">";
             case "<=" -> ">=";
-            default   -> op;          // == y != son simétricos
+            default   -> op;
         };
     }
 
-    // =============================================================
-    //  ÁLGEBRA DE CONJUNTOS
-    // =============================================================
-
+    /** Indica si el conjunto de intervalos está vacío. */
     public static boolean esVacio(List<Intervalo> a) {
         return a.isEmpty();
     }
 
-    /** Unión. */
+    /** Devuelve la unión canónica de dos conjuntos de intervalos. */
     public static List<Intervalo> unir(List<Intervalo> a, List<Intervalo> b) {
         List<Intervalo> r = new ArrayList<>(a);
         r.addAll(b);
         return canonica(r);
     }
 
-    /** Intersección. */
+    /** Devuelve la intersección canónica de dos conjuntos de intervalos. */
     public static List<Intervalo> interseccion(List<Intervalo> a, List<Intervalo> b) {
         List<Intervalo> r = new ArrayList<>();
         for (Intervalo x : a) {
@@ -136,13 +106,14 @@ public final class Intervalos {
         return canonica(r);
     }
 
-    /** Complemento dentro de la recta real. */
+    /** Calcula el complemento en los reales de un conjunto de intervalos. */
     public static List<Intervalo> complemento(List<Intervalo> a) {
         List<Intervalo> r = new ArrayList<>();
         double lo = Double.NEGATIVE_INFINITY;
         boolean loInc = true;
+
+        // Extrae los huecos entre intervalos canónicos y el tramo final hasta +infinito
         for (Intervalo x : canonica(a)) {
-            // Hueco hasta el comienzo de x, respetando que x sea abierto.
             Intervalo hueco = new Intervalo(lo, loInc, x.lo(), !x.loInc());
             if (!hueco.esVacio()) r.add(hueco);
             lo = x.hi();
@@ -153,7 +124,7 @@ public final class Intervalos {
         return r;
     }
 
-    /** {@code true} si {@code b} no aporta ningún valor que {@code a} no tenga. */
+    /** Devuelve {@code true} si {@code a} contiene completamente a {@code b}. */
     public static boolean cubre(List<Intervalo> a, List<Intervalo> b) {
         if (b.isEmpty()) return true;
         if (a.isEmpty()) return false;
@@ -161,48 +132,12 @@ public final class Intervalos {
         return falta.isEmpty();
     }
 
-    /** {@code true} si los dos conjuntos tienen algún valor en común. */
+    /** Devuelve {@code true} si ambos conjuntos comparten al menos un valor. */
     public static boolean solapan(List<Intervalo> a, List<Intervalo> b) {
         return !interseccion(a, b).isEmpty();
     }
 
-    // =============================================================
-    //  REPRESENTACIÓN DE REGLAS
-    // =============================================================
-
-    /**
-     * Restricción exacta de una regla, variable por variable.
-     *
-     * <p>No se calcula aquí: depende de cómo las reglas del programa se
-     * comparan contra constantes, y eso es del analizador semántico. Lo que sí
-     * vive acá es el contrato, que es lo importante:
-     *
-     * <p>El cálculo debe devolver {@code null} —en vez de una aproximación—
-     * cuando la regla no se puede traducir exactamente. Esa distinción es lo
-     * que separa un análisis correcto de uno que miente:
-     *
-     * <ul>
-     *   <li>Una conjunción de comparaciones contra constantes sí es exacta:
-     *       describe un producto de restricciones, una por variable.</li>
-     *   <li>Una disyunción <b>no</b>. La regla {@code a > 10 o b < 3} se
-     *       cumple con cualquier valor de {@code a} si {@code b} es pequeño, así
-     *       que proyectarla sobre {@code a} da la recta entera, no
-     *       {@code (10, +inf)}.</li>
-     *   <li>Una negación tampoco.</li>
-     *   <li>Comparar dos variables entre sí tampoco: {@code a > b} no impone
-     *       ninguna restricción sobre {@code a} por separado.</li>
-     * </ul>
-     *
-     * <p>Como el llamante descarta lo que vuelve {@code null}, nunca opera sobre
-     * una sobre-aproximación creyendo que es exacta.
-     */
-
-    /**
-     * Representación legible de un conjunto: los intervalos unidos por `U`.
-     *
-     * <p>No usar {@code List.toString()}: entre corchetes y con el `toString()`
-     * de cada record queda `[(220.0, +inf)]`, que se confunde con un intervalo.
-     */
+    /** Formatea el conjunto como unión legible de intervalos separados por {@code U}. */
     public static String texto(List<Intervalo> a) {
         if (a.isEmpty()) return "(vacio)";
         StringBuilder sb = new StringBuilder();
@@ -213,10 +148,7 @@ public final class Intervalos {
         return sb.toString();
     }
 
-    // =============================================================
-    //  INTERNOS
-    // =============================================================
-
+    /** Calcula la intersección directa entre dos {@link Intervalo} individuales. */
     private static Intervalo cruzar(Intervalo a, Intervalo b) {
         double lo = Math.max(a.lo(), b.lo());
         boolean loInc;
@@ -231,11 +163,9 @@ public final class Intervalos {
         return new Intervalo(lo, loInc, hi, hiInc);
     }
 
-    /**
-     * Pone la lista en forma canónica: sin vacíos, ordenada y sin solapamientos
-     * ni extremos compartidos.
-     */
+    /** Normaliza la lista eliminando vacíos, ordenando y fusionando intervalos adyacentes o solapados. */
     private static List<Intervalo> canonica(List<Intervalo> entrada) {
+        // Filtra intervalos vacíos y ordena por extremo inferior
         List<Intervalo> r = new ArrayList<>();
         for (Intervalo i : entrada) {
             if (!i.esVacio()) r.add(i);
@@ -244,6 +174,7 @@ public final class Intervalos {
                           .thenComparing((a, b) -> Boolean.compare(b.loInc(), a.loInc()))
                           .thenComparingDouble(Intervalo::hi));
 
+        // Fusiona intervalos solapados o adyacentes en la lista final
         List<Intervalo> out = new ArrayList<>();
         for (Intervalo i : r) {
             if (out.isEmpty()) {
@@ -252,7 +183,6 @@ public final class Intervalos {
             }
             Intervalo ult = out.get(out.size() - 1);
             if (i.lo() < ult.hi() || (i.lo() == ult.hi() && (ult.hiInc() || i.loInc()))) {
-                // Se tocan o se solapan: se funden preservando la inclusión de extremos.
                 boolean nuevoHiInc;
                 if (ult.hi() > i.hi()) nuevoHiInc = ult.hiInc();
                 else if (i.hi() > ult.hi()) nuevoHiInc = i.hiInc();
