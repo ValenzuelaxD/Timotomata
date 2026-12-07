@@ -25,7 +25,7 @@ import timotomata.simbolos.Simbolo;
  */
 public final class GeneradorCodigoObjeto {
 
-    // Constantes de estados, palabras reservadas NASM y paleta de colores Win32
+    // Constantes de estados y palabras reservadas NASM
     private static final Set<String> ESTADOS_LITERAL = Set.of(
         "NORMAL", "PICO", "CAIDA", "INESTABLE"
     );
@@ -48,8 +48,6 @@ public final class GeneradorCodigoObjeto {
         "call", "ret", "push", "pop", "nop", "in", "out", "int", "hlt", "loop", "cdq",
         "cmain", "tabla_seno"
     );
-
-    private static final int[] COLORES_ONDA = { 0x0B, 0x0A, 0x0C, 0x0D, 0x0E };
 
     // Estado interno de etiquetas únicas y sanitización de símbolos NASM
     private int contadorAbs = 0;
@@ -114,8 +112,6 @@ public final class GeneradorCodigoObjeto {
         sb.append("extern FreeConsole@0\n");
         sb.append("extern AllocConsole@0\n");
         sb.append("extern SetConsoleTitleA@4\n");
-        sb.append("extern GetStdHandle@4\n");
-        sb.append("extern SetConsoleTextAttribute@8\n");
         sb.append("extern fopen\n");
         sb.append("extern fprintf\n");
         if (tieneSensores) {
@@ -128,24 +124,13 @@ public final class GeneradorCodigoObjeto {
         }
         sb.append("extern fclose\n\n");
 
-        // Emite constantes de estado, colores Win32 y registros globales en .data
+        // Emite constantes de estado y registros globales en .data
         sb.append("section .data\n");
         sb.append("    ; Constantes de estado del sistema\n");
         sb.append("    NORMAL    equ 0\n");
         sb.append("    PICO      equ 1\n");
         sb.append("    CAIDA     equ 2\n");
         sb.append("    INESTABLE equ 3\n\n");
-
-        sb.append("    ; Colores de consola Win32\n");
-        sb.append("    COL_DEF   equ 7     ; Gris claro\n");
-        sb.append("    COL_GRIS  equ 8     ; Gris oscuro (bordes/ejes)\n");
-        sb.append("    COL_AZUL  equ 9     ; Azul brillante (sensores)\n");
-        sb.append("    COL_VERDE equ 10    ; Verde brillante (NORMAL/actuadores)\n");
-        sb.append("    COL_CYAN  equ 11    ; Cyan brillante (titulos/CAIDA)\n");
-        sb.append("    COL_ROJO  equ 12    ; Rojo brillante (PICO)\n");
-        sb.append("    COL_MAG   equ 13    ; Magenta brillante (senales)\n");
-        sb.append("    COL_AMAR  equ 14    ; Amarillo brillante (INESTABLE)\n");
-        sb.append("    COL_BLAN  equ 15    ; Blanco brillante (valores)\n\n");
 
         sb.append("    ; Registro de estado y reloj de muestreo\n");
         String estIni = (programa != null && programa.estadoInicial != null)
@@ -291,8 +276,6 @@ public final class GeneradorCodigoObjeto {
         sb.append("\n    ; Manejadores y cadenas de consola interactiva\n");
         sb.append("    con_in_fp      dd 0\n");
         sb.append("    con_out_fp     dd 0\n");
-        sb.append("    con_hout       dd 0\n");
-        sb.append("    con_col_act    dd -1\n");
         sb.append("    con_titulo     db \"Timotomata - ").append(tituloLimpio).append("\", 0\n");
         sb.append("    con_in_dev     db \"CONIN$\", 0\n");
         sb.append("    con_out_dev    db \"CONOUT$\", 0\n");
@@ -389,31 +372,13 @@ public final class GeneradorCodigoObjeto {
         }
     }
 
-    /** Emite las subrutinas NASM de consola Win32: colores, apertura, lectura de sensores, resultados y cierre. */
+    /** Emite las subrutinas NASM de consola Win32: apertura, lectura de sensores, resultados y cierre. */
     private void emitirRutinasConsola(
             StringBuilder sb, Programa programa, Set<String> senalesActivas,
             boolean tieneSensores, boolean tieneActuadores) {
         sb.append("\n; ============================================================================\n");
-        sb.append(";  SUBRUTINAS DE CONSOLA INTERACTIVA (Win32 AllocConsole + Colores)\n");
+        sb.append(";  SUBRUTINAS DE CONSOLA INTERACTIVA (Win32 AllocConsole)\n");
         sb.append("; ============================================================================\n\n");
-
-        // rt_color(attr): cambia el color de consola haciendo flush previo
-        sb.append("rt_color:\n");
-        sb.append("    PUSH EBP\n");
-        sb.append("    MOV EBP, ESP\n");
-        sb.append("    MOV EAX, [EBP+8]\n");
-        sb.append("    CMP EAX, [con_col_act]\n");
-        sb.append("    JE _COL_FIN\n");
-        sb.append("    MOV [con_col_act], EAX\n");
-        sb.append("    PUSH dword [con_out_fp]\n");
-        sb.append("    CALL fflush\n");
-        sb.append("    ADD ESP, 4\n");
-        sb.append("    PUSH dword [EBP+8]\n");
-        sb.append("    PUSH dword [con_hout]\n");
-        sb.append("    CALL SetConsoleTextAttribute@8\n");
-        sb.append("_COL_FIN:\n");
-        sb.append("    POP EBP\n");
-        sb.append("    RET\n\n");
 
         // rt_con_abrir: abre consola dedicada visible, configura título y banner
         sb.append("rt_con_abrir:\n");
@@ -423,9 +388,6 @@ public final class GeneradorCodigoObjeto {
         sb.append("    CALL AllocConsole@0\n");
         sb.append("    PUSH con_titulo\n");
         sb.append("    CALL SetConsoleTitleA@4\n");
-        sb.append("    PUSH -11\n");
-        sb.append("    CALL GetStdHandle@4\n");
-        sb.append("    MOV [con_hout], EAX\n");
         sb.append("    PUSH con_modo_w\n");
         sb.append("    PUSH con_out_dev\n");
         sb.append("    CALL fopen\n");
@@ -438,9 +400,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("    MOV [con_in_fp], EAX\n");
         sb.append("    CMP dword [con_out_fp], 0\n");
         sb.append("    JE _CON_ABRIR_FIN\n");
-        emitirColor(sb, "COL_CYAN");
         emitirPrint(sb, "con_banner");
-        emitirColor(sb, "COL_DEF");
         sb.append("_CON_ABRIR_FIN:\n");
         sb.append("    POP EBP\n");
         sb.append("    RET\n\n");
@@ -450,9 +410,7 @@ public final class GeneradorCodigoObjeto {
             sb.append("rt_leer_sensor:\n");
             sb.append("    PUSH EBP\n");
             sb.append("    MOV EBP, ESP\n");
-            emitirColor(sb, "COL_DEF");
             emitirPrint(sb, "dword [EBP+8]");
-            emitirColor(sb, "COL_BLAN");
             sb.append("    PUSH dword [con_out_fp]\n");
             sb.append("    CALL fflush\n");
             sb.append("    ADD ESP, 4\n");
@@ -476,7 +434,6 @@ public final class GeneradorCodigoObjeto {
             sb.append("rt_leer_sensores:\n");
             sb.append("    PUSH EBP\n");
             sb.append("    MOV EBP, ESP\n");
-            emitirColor(sb, "COL_AZUL");
             emitirPrint(sb, "con_sec_in");
             for (Sensor s : programa.sensoresDeclarados) {
                 String sym = asmSym(s.nombre());
@@ -485,18 +442,15 @@ public final class GeneradorCodigoObjeto {
                 sb.append("    CALL rt_leer_sensor\n");
                 sb.append("    ADD ESP, 8\n");
             }
-            emitirColor(sb, "COL_DEF");
             sb.append("    POP EBP\n");
             sb.append("    RET\n\n");
         }
 
-        // rt_mostrar_resultados: estado final coloreado y tabla de actuadores/señales
+        // rt_mostrar_resultados: estado final y tabla de actuadores/señales
         sb.append("rt_mostrar_resultados:\n");
         sb.append("    PUSH EBP\n");
         sb.append("    MOV EBP, ESP\n");
-        emitirColor(sb, "COL_CYAN");
         emitirPrint(sb, "con_sec_res");
-        emitirColor(sb, "COL_DEF");
         emitirPrint(sb, "con_lbl_est");
 
         sb.append("    MOV EAX, [estado]\n");
@@ -506,19 +460,15 @@ public final class GeneradorCodigoObjeto {
         sb.append("    JE _EST_CAIDA\n");
         sb.append("    CMP EAX, INESTABLE\n");
         sb.append("    JE _EST_INES\n");
-        emitirColor(sb, "COL_VERDE");
         sb.append("    PUSH con_est_norm\n");
         sb.append("    JMP _EST_PRN\n");
         sb.append("_EST_PICO:\n");
-        emitirColor(sb, "COL_ROJO");
         sb.append("    PUSH con_est_pico\n");
         sb.append("    JMP _EST_PRN\n");
         sb.append("_EST_CAIDA:\n");
-        emitirColor(sb, "COL_CYAN");
         sb.append("    PUSH con_est_caida\n");
         sb.append("    JMP _EST_PRN\n");
         sb.append("_EST_INES:\n");
-        emitirColor(sb, "COL_AMAR");
         sb.append("    PUSH con_est_ines\n");
         sb.append("_EST_PRN:\n");
         sb.append("    PUSH dword [con_out_fp]\n");
@@ -526,24 +476,19 @@ public final class GeneradorCodigoObjeto {
         sb.append("    ADD ESP, 8\n");
 
         if (tieneActuadores || !senalesActivas.isEmpty()) {
-            emitirColor(sb, "COL_GRIS");
             emitirPrint(sb, "con_tbl_sep");
-            emitirColor(sb, "COL_BLAN");
             emitirPrint(sb, "con_tbl_hdr");
-            emitirColor(sb, "COL_GRIS");
             emitirPrint(sb, "con_tbl_sep");
 
             if (tieneActuadores) {
-                emitirFilasTabla(sb, programa.actuadores, "COL_VERDE", "con_tipo_act", "con_n_act_");
+                emitirFilasTabla(sb, programa.actuadores, "con_tipo_act", "con_n_act_");
             }
             if (!senalesActivas.isEmpty()) {
-                emitirFilasTabla(sb, senalesActivas, "COL_MAG", "con_tipo_sen", "con_n_sen_");
+                emitirFilasTabla(sb, senalesActivas, "con_tipo_sen", "con_n_sen_");
             }
-            emitirColor(sb, "COL_GRIS");
             emitirPrint(sb, "con_tbl_sep");
         }
 
-        emitirColor(sb, "COL_DEF");
         sb.append("    POP EBP\n");
         sb.append("    RET\n\n");
 
@@ -551,7 +496,6 @@ public final class GeneradorCodigoObjeto {
         sb.append("rt_con_cerrar:\n");
         sb.append("    PUSH EBP\n");
         sb.append("    MOV EBP, ESP\n");
-        emitirColor(sb, "COL_AMAR");
         emitirPrint(sb, "con_pausa");
         sb.append("    PUSH dword [con_out_fp]\n");
         sb.append("    CALL fflush\n");
@@ -573,8 +517,7 @@ public final class GeneradorCodigoObjeto {
     /** Emite las llamadas a {@code fprintf} para imprimir las filas de variables en la tabla de resultados. */
     private void emitirFilasTabla(
             StringBuilder sb, Iterable<String> vars,
-            String color, String tipoSym, String prefijoNombre) {
-        emitirColor(sb, color);
+            String tipoSym, String prefijoNombre) {
         for (String nombre : vars) {
             String sym = asmSym(nombre);
             sb.append("    PUSH dword [").append(sym).append("]\n");
@@ -636,7 +579,6 @@ public final class GeneradorCodigoObjeto {
         sb.append("rt_mostrar_graficas:\n");
         sb.append("    PUSH EBP\n");
         sb.append("    MOV EBP, ESP\n");
-        emitirColor(sb, "COL_CYAN");
         emitirPrint(sb, "con_sec_grf");
         sb.append("\n");
 
@@ -644,29 +586,26 @@ public final class GeneradorCodigoObjeto {
         if (!ondas.isEmpty()) {
             for (int i = 0; i < ondas.size(); i++) {
                 OndaInfo o = ondas.get(i);
-                int col = COLORES_ONDA[i % COLORES_ONDA.length];
                 sb.append("    ; Grafica ").append(i + 1).append(": ").append(o.destino).append("\n");
-                sb.append("    PUSH ").append(col).append("\n");
                 sb.append("    PUSH grf_lbl_").append(i).append("\n");
                 sb.append("    PUSH ").append(o.amplitud).append("\n");
                 sb.append("    PUSH ").append(o.tipoId).append("\n");
                 sb.append("    CALL rt_dibujar_onda_ascii\n");
-                sb.append("    ADD ESP, 16\n\n");
+                sb.append("    ADD ESP, 12\n\n");
             }
         } else if (programa != null) {
             int idx = 0;
             for (Sensor s : programa.sensoresDeclarados) {
-                emitirLlamadaBarraAscii(sb, asmSym(s.nombre()), idx++, "COL_AZUL", 250);
+                emitirLlamadaBarraAscii(sb, asmSym(s.nombre()), idx++, 250);
             }
             for (String sen : senalesActivas) {
-                emitirLlamadaBarraAscii(sb, asmSym(sen), idx++, "COL_MAG", 250);
+                emitirLlamadaBarraAscii(sb, asmSym(sen), idx++, 250);
             }
             for (String act : programa.actuadores) {
-                emitirLlamadaBarraAscii(sb, asmSym(act), idx++, "COL_VERDE", 100);
+                emitirLlamadaBarraAscii(sb, asmSym(act), idx++, 100);
             }
         }
 
-        emitirColor(sb, "COL_DEF");
         sb.append("    POP EBP\n");
         sb.append("    RET\n");
 
@@ -680,19 +619,18 @@ public final class GeneradorCodigoObjeto {
 
     /** Emite una invocación cdecl a {@code rt_dibujar_barra_ascii} para una variable de telemetría. */
     private static void emitirLlamadaBarraAscii(
-            StringBuilder sb, String varNombre, int lblIdx, String colorConst, int escalaMax) {
+            StringBuilder sb, String varNombre, int lblIdx, int escalaMax) {
         sb.append("    PUSH ").append(escalaMax).append("\n");
-        sb.append("    PUSH ").append(colorConst).append("\n");
         sb.append("    PUSH bar_b_").append(lblIdx).append("\n");
         sb.append("    PUSH dword [").append(varNombre).append("]\n");
         sb.append("    CALL rt_dibujar_barra_ascii\n");
-        sb.append("    ADD ESP, 16\n");
+        sb.append("    ADD ESP, 12\n");
     }
 
     /**
      * Subrutina x86 que dibuja una onda 2D en consola (9 filas x 64 columnas, 2 ciclos).
      * Parámetros: {@code [EBP+8]=tipoId}, {@code [EBP+12]=amplitud},
-     * {@code [EBP+16]=ptrTitulo}, {@code [EBP+20]=color}.
+     * {@code [EBP+16]=ptrTitulo}.
      */
     private static void emitirSubrutinaOndaAscii(StringBuilder sb) {
         sb.append("\nrt_dibujar_onda_ascii:\n");
@@ -702,8 +640,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("    PUSH ESI\n");
         sb.append("    PUSH EDI\n\n");
 
-        // Imprimir título de la onda en su color
-        emitirColor(sb, "dword [EBP+20]");
+        // Imprimir título de la onda
         sb.append("    PUSH dword [EBP+16]\n");
         sb.append("    PUSH grf_titulo_fmt\n");
         sb.append("    PUSH dword [con_out_fp]\n");
@@ -716,7 +653,6 @@ public final class GeneradorCodigoObjeto {
         sb.append("    CMP EBX, 9\n");
         sb.append("    JGE _OA_FIN\n\n");
 
-        emitirColor(sb, "COL_GRIS");
         sb.append("    CMP EBX, 0\n");
         sb.append("    JE _OA_Y_POS\n");
         sb.append("    CMP EBX, 4\n");
@@ -797,12 +733,10 @@ public final class GeneradorCodigoObjeto {
         sb.append("    JMP _OA_PUT_BG\n\n");
 
         sb.append("_OA_PUT_STAR:\n");
-        emitirColor(sb, "dword [EBP+20]");
         emitirPutc(sb, 42, "'*'");
         sb.append("    JMP _OA_NEXT_C\n\n");
 
         sb.append("_OA_PUT_BAR:\n");
-        emitirColor(sb, "dword [EBP+20]");
         emitirPutc(sb, 124, "'|'");
         sb.append("    JMP _OA_NEXT_C\n\n");
 
@@ -812,7 +746,6 @@ public final class GeneradorCodigoObjeto {
         emitirPutc(sb, 32, "' '");
         sb.append("    JMP _OA_NEXT_C\n");
         sb.append("_OA_PUT_DASH:\n");
-        emitirColor(sb, "COL_GRIS");
         emitirPutc(sb, 45, "'-'");
         sb.append("\n");
 
@@ -827,7 +760,6 @@ public final class GeneradorCodigoObjeto {
         sb.append("    JMP _OA_FILA\n\n");
 
         sb.append("_OA_FIN:\n");
-        emitirColor(sb, "COL_GRIS");
         emitirPrint(sb, "grf_eje_x");
         sb.append("    POP EDI\n");
         sb.append("    POP ESI\n");
@@ -839,7 +771,7 @@ public final class GeneradorCodigoObjeto {
     /**
      * Subrutina x86 para dibujar una barra horizontal ASCII de 40 columnas.
      * Parámetros: {@code [EBP+8]=valor}, {@code [EBP+12]=ptrEtiqueta},
-     * {@code [EBP+16]=color}, {@code [EBP+20]=escalaMax (>0)}.
+     * {@code [EBP+16]=escalaMax (>0)}.
      */
     private static void emitirSubrutinaBarraAscii(StringBuilder sb) {
         sb.append("\nrt_dibujar_barra_ascii:\n");
@@ -849,7 +781,7 @@ public final class GeneradorCodigoObjeto {
         sb.append("    PUSH EDI\n\n");
 
         // Calcula bloques llenos = clamp(|valor| * 40 / escalaMax, 0, 40)
-        sb.append("    MOV EBX, [EBP+20]\n");
+        sb.append("    MOV EBX, [EBP+16]\n");
         sb.append("    MOV EAX, [EBP+8]\n");
         sb.append("    CMP EAX, 0\n");
         sb.append("    JGE _BA_POS\n");
@@ -875,7 +807,6 @@ public final class GeneradorCodigoObjeto {
         sb.append("    MOV EBX, EAX         ; EBX = bloques llenos (0..40)\n\n");
 
         // Imprime etiqueta, 40 caracteres ('#' / '.') y valor numérico final
-        emitirColor(sb, "COL_DEF");
         sb.append("    PUSH dword [EBP+12]\n");
         sb.append("    PUSH bar_lbl_fmt\n");
         sb.append("    PUSH dword [con_out_fp]\n");
@@ -888,18 +819,15 @@ public final class GeneradorCodigoObjeto {
         sb.append("    JGE _BA_END\n");
         sb.append("    CMP EDI, EBX\n");
         sb.append("    JGE _BA_EMPTY\n");
-        emitirColor(sb, "dword [EBP+16]");
         emitirPutc(sb, 35, "'#'");
         sb.append("    JMP _BA_NEXT\n");
         sb.append("_BA_EMPTY:\n");
-        emitirColor(sb, "COL_GRIS");
         emitirPutc(sb, 46, "'.'");
         sb.append("_BA_NEXT:\n");
         sb.append("    INC EDI\n");
         sb.append("    JMP _BA_LOOP\n\n");
 
         sb.append("_BA_END:\n");
-        emitirColor(sb, "COL_BLAN");
         sb.append("    PUSH dword [EBP+8]\n");
         sb.append("    PUSH bar_val_fmt\n");
         sb.append("    PUSH dword [con_out_fp]\n");
@@ -1123,13 +1051,6 @@ public final class GeneradorCodigoObjeto {
                 }
             }
         }
-    }
-
-    /** Emite una llamada a {@code rt_color} para cambiar el color activo de la consola. */
-    private static void emitirColor(StringBuilder sb, String colorArg) {
-        sb.append("    PUSH ").append(colorArg).append("\n");
-        sb.append("    CALL rt_color\n");
-        sb.append("    ADD ESP, 4\n");
     }
 
     /** Emite una llamada a {@code fprintf} para imprimir una cadena en la consola dedicada. */
